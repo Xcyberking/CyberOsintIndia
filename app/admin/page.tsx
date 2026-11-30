@@ -60,6 +60,10 @@ export default function AdminPage() {
   const [email,setEmail]=useState("");
   const [password,setPassword]=useState("");
   const [message,setMessage]=useState("");
+  const [selectedUser,setSelectedUser]=useState<Row|null>(null);
+  const [userDetail,setUserDetail]=useState<{payments:Row[];wallet:Row[];queries:Row[]}>({payments:[],wallet:[],queries:[]});
+  const [userDetailLoading,setUserDetailLoading]=useState(false);
+  const [userExportBusy,setUserExportBusy]=useState(false);
   const [rows,setRows]=useState<Row[]>([]);
   const [loading,setLoading]=useState(false);
   const [search,setSearch]=useState("");
@@ -410,6 +414,52 @@ export default function AdminPage() {
     setMessage(error?error.message:"Wallet cleared for "+identity+".");
     if(!error){await loadRows();await loadCounts();}
   }
+  async function openUserDetails(row:Row){
+    const id=String(row.id||"");
+    if(!id)return;
+    setSelectedUser(row);setUserDetailLoading(true);setUserDetail({payments:[],wallet:[],queries:[]});
+    try{
+      const [payments,wallet,queries]=await Promise.all([
+        backend!.from("payment_records").select("*").eq("user_id",id).order("created_at",{ascending:false}).limit(250),
+        backend!.from("wallet_transactions").select("*").eq("user_id",id).order("created_at",{ascending:false}).limit(500),
+        backend!.from("search_history").select("*").eq("user_id",id).order("created_at",{ascending:false}).limit(500)
+      ]);
+      const error=payments.error||wallet.error||queries.error;
+      if(error)throw new Error(error.message);
+      setUserDetail({payments:(payments.data||[]) as Row[],wallet:(wallet.data||[]) as Row[],queries:(queries.data||[]) as Row[]});
+    }catch(error){setMessage("Could not load complete user history: "+(error instanceof Error?error.message:"Unknown error."));}
+    finally{setUserDetailLoading(false);}
+  }
+  async function exportAllUsersJson(){
+    if(!backend||!isAdmin||userExportBusy)return;
+    setUserExportBusy(true);setMessage("Preparing complete user JSON export…");
+    try{
+      const [profiles,payments,wallet,queries]=await Promise.all([
+        backend.from("profiles").select("*"),
+        backend.from("payment_records").select("*"),
+        backend.from("wallet_transactions").select("*"),
+        backend.from("search_history").select("*")
+      ]);
+      const failed=[profiles,payments,wallet,queries].find(result=>result.error);
+      if(failed?.error)throw new Error(failed.error.message);
+      const paymentRows=(payments.data||[]) as Row[],walletRows=(wallet.data||[]) as Row[],queryRows=(queries.data||[]) as Row[];
+      const output={
+        exported_at:new Date().toISOString(),
+        source:"CyberX OSINT Admin User Export",
+        total_users:(profiles.data||[]).length,
+        users:((profiles.data||[]) as Row[]).map(profile=>{
+          const id=String(profile.id||"");
+          return {...profile,payments:paymentRows.filter(x=>String(x.user_id)===id),wallet_transactions:walletRows.filter(x=>String(x.user_id)===id),query_history:queryRows.filter(x=>String(x.user_id)===id)};
+        })
+      };
+      const blob=new Blob([JSON.stringify(output,null,2)],{type:"application/json"});
+      const url=URL.createObjectURL(blob);const link=document.createElement("a");
+      link.href=url;link.download="cyberx-users-"+new Date().toISOString().slice(0,10)+".json";
+      document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+      setMessage("JSON export ready: "+output.total_users+" users with payment, wallet and query history.");
+    }catch(error){setMessage("JSON export failed: "+(error instanceof Error?error.message:"Unknown error."));}
+    finally{setUserExportBusy(false);}
+  }
   async function updateStatus(id:string,status:string){
     if(!backend)return;
     const {error}=await backend.from("support_tickets").update({status,updated_at:new Date().toISOString()}).eq("id",id);
@@ -537,7 +587,15 @@ export default function AdminPage() {
     if(section==="redeem")return <div className="admin-records">{filtered.map(row=><div className="admin-record" key={String(row.code||row.id)}><div className="admin-record-icon"><Ticket size={18}/></div><div className="admin-record-main"><strong className="mono">{valueText(row.code||row.id)}</strong><small>{rupees(row.credits)} wallet credit · {valueText(row.used_count||0)} / {valueText(row.max_uses)} uses · {row.active===false?"Inactive":"Active"}</small><small>Created: {dateText(row.created_at)}</small></div>{row.active!==false&&<button className="admin-small" onClick={()=>void deactivateRedeemCode(String(row.code||row.id))}>Deactivate</button>}<span className="admin-tag">{row.active===false?"Inactive":"Active"}</span></div>)}</div>;
     if(section==="credits")return <div className="admin-table-wrap"><table><thead><tr><th>Email</th><th>Username</th><th>Wallet balance</th><th>Action</th></tr></thead><tbody>{filtered.map(row=><tr key={String(row.id)}><td>{valueText(row.email)}</td><td>{valueText(row.username||row.display_name||"—")}</td><td><strong>{rupees(row.wallet_balance)}</strong></td><td><button className="admin-small" disabled={Number(row.wallet_balance||0)<=0} onClick={()=>void clearUserWallet(row)}>Clear wallet</button></td></tr>)}</tbody></table></div>;
     if(section==="wallet")return <div className="admin-table-wrap"><table><thead><tr><th>Date</th><th>User</th><th>Type</th><th>Amount</th><th>Balance after</th><th>Note</th></tr></thead><tbody>{filtered.map(row=><tr key={String(row.id)}><td>{dateText(row.created_at)}</td><td className="mono">{String(row.user_id||"").slice(0,8)}…</td><td>{valueText(row.transaction_type).replaceAll("_"," ")}</td><td><strong>{Number(row.amount_inr||0)>=0?"+":"−"}{rupees(Math.abs(Number(row.amount_inr||0)))}</strong></td><td>{rupees(row.balance_after)}</td><td>{valueText(row.description)}</td></tr>)}</tbody></table></div>;
-    if(section==="users"||section==="banned")return <div className="admin-table-wrap"><table><thead><tr><th>User ID</th><th>Email / Username</th><th>Role</th><th>Status</th><th>Wallet</th><th>Wallet / plan actions</th></tr></thead><tbody>{filtered.map(row=><tr key={String(row.id)}><td className="mono">{String(row.id).slice(0,8)}…</td><td>{valueText(row.email)}<small>{valueText(row.username||row.display_name||"—")}</small></td><td><select value={userEdits[String(row.id)]?.role||valueText(row.role)} onChange={e=>setUserEdits(v=>({...v,[String(row.id)]:{role:e.target.value,status:v[String(row.id)]?.status||valueText(row.status),delta:v[String(row.id)]?.delta||"0",reason:v[String(row.id)]?.reason||"Admin adjustment"}}))}><option value="user">User</option><option value="moderator">Moderator</option><option value="admin">Admin</option></select></td><td><select value={userEdits[String(row.id)]?.status||valueText(row.status)} onChange={e=>setUserEdits(v=>({...v,[String(row.id)]:{role:v[String(row.id)]?.role||valueText(row.role),status:e.target.value,delta:v[String(row.id)]?.delta||"0",reason:v[String(row.id)]?.reason||"Admin adjustment"}}))}><option value="active">Active</option><option value="suspended">Suspended</option><option value="banned">Banned</option></select></td><td><strong>{rupees(row.wallet_balance)}</strong></td><td><div className="admin-inline"><input aria-label="Wallet adjustment in rupees" type="number" step="0.01" placeholder="+/- ₹ amount" value={userEdits[String(row.id)]?.delta||"0"} onChange={e=>setUserEdits(v=>({...v,[String(row.id)]:{role:v[String(row.id)]?.role||valueText(row.role),status:v[String(row.id)]?.status||valueText(row.status),delta:e.target.value,reason:v[String(row.id)]?.reason||"Admin adjustment"}}))}/><button className="admin-small" onClick={()=>updateUser(String(row.id))}>Save user</button><select value={planEdits[String(row.id)]||""} onChange={e=>setPlanEdits(v=>({...v,[String(row.id)]:e.target.value}))}><option value="">Assign plan…</option>{adminPlans.map(plan=><option key={plan.id} value={plan.id}>{plan.name} · ₹{plan.credits} bonus</option>)}</select><button className="admin-small" disabled={!planEdits[String(row.id)]} onClick={()=>void assignPlanToUser(String(row.id))}>Give plan</button></div></td></tr>)}</tbody></table></div>;
+    if(section==="users"||section==="banned")return <div className="admin-user-management">
+      {section==="users"&&<div className="admin-user-export"><div><strong>All user records</strong><small>Export profiles with payment, wallet and query history in one JSON file.</small></div><button className="admin-primary" disabled={userExportBusy} onClick={()=>void exportAllUsersJson()}><ArrowDownToLine size={15}/>{userExportBusy?"Preparing…":"Download all users JSON"}</button></div>}
+      <div className="admin-user-grid">{filtered.map(row=><article className="admin-user-card" key={String(row.id)}>
+        <div className="admin-user-card-top"><div className="admin-user-avatar">{row.avatar_url&&String(row.avatar_url).startsWith("http")?<img src={String(row.avatar_url)} alt=""/>:String(row.display_name||row.username||row.email||"U").slice(0,1).toUpperCase()}</div><div className="admin-user-ident"><strong>{valueText(row.display_name||row.username||"Unnamed user")}</strong><small>@{valueText(row.username)} · {valueText(row.email)}</small><small className="mono">{String(row.id).slice(0,14)}…</small></div><span className={row.status==="active"?"admin-tag":"admin-user-status"}>{valueText(row.status)}</span></div>
+        <div className="admin-user-stats"><div><small>Wallet balance</small><b>{rupees(row.wallet_balance)}</b></div><div><small>Role</small><b>{valueText(row.role)}</b></div><div><small>Joined</small><b>{dateText(row.created_at)}</b></div></div>
+        <div className="admin-user-actions"><button className="admin-small" onClick={()=>void openUserDetails(row)}>View full details & history</button><select aria-label="User account status" value={userEdits[String(row.id)]?.status||valueText(row.status)} onChange={e=>setUserEdits(v=>({...v,[String(row.id)]:{role:v[String(row.id)]?.role||valueText(row.role),status:e.target.value,delta:v[String(row.id)]?.delta||"0",reason:v[String(row.id)]?.reason||"Admin account status change"}}))}><option value="active">Active</option><option value="suspended">Suspend</option><option value="banned">Block</option></select><button className="admin-small" onClick={()=>updateUser(String(row.id))}>Save status</button></div>
+        <div className="admin-user-actions"><input aria-label="Wallet adjustment in rupees" type="number" step="0.01" placeholder="+/- ₹ amount" value={userEdits[String(row.id)]?.delta||"0"} onChange={e=>setUserEdits(v=>({...v,[String(row.id)]:{role:v[String(row.id)]?.role||valueText(row.role),status:v[String(row.id)]?.status||valueText(row.status),delta:e.target.value,reason:v[String(row.id)]?.reason||"Admin wallet adjustment"}}))}/><button className="admin-small" onClick={()=>updateUser(String(row.id))}>Adjust wallet</button></div>
+      </article>)}</div>
+    </div>;
     if(section==="tools")return <div className="admin-records">
       {filtered.map(row=>{const cfg=(row.config&&typeof row.config==="object"?row.config:{}) as Record<string,string>;return <div className="admin-record" key={String(row.id)}><div className="admin-record-icon"><Wrench size={18}/></div><div className="admin-record-main"><strong>{valueText(row.name)}</strong><small>{valueText(row.description)} · {rupees(row.price_inr)} per query (refunded if the query fails)</small><small className="mono">{cfg.api_url||"Built-in handler: "+valueText(row.handler)}</small></div><label className="admin-switch"><input type="checkbox" checked={Boolean(row.enabled)} onChange={e=>toggleTool(String(row.id),e.target.checked)}/><span/></label><span className="admin-tag">{row.enabled?"Visible to users":"Hidden from users"}</span><button className="admin-small" onClick={()=>void editTool(row)}>Edit</button><button className="admin-small" onClick={()=>void deleteTool(String(row.id))}>Delete</button></div>})}
     </div>;
@@ -600,6 +658,15 @@ export default function AdminPage() {
       {active.table&&<section className="admin-panel admin-data-panel"><div className="admin-panel-head"><div><h3>{active.label}</h3><small>{rows.length} records loaded · maximum 100 shown</small></div><div className="admin-data-actions"><div className="admin-search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search records…"/></div><button onClick={()=>void loadRows()}><RefreshCw size={16}/></button></div></div>
         {addable&&<div className="admin-add-form"><h4><Plus size={16}/> {editingToolId?"Edit tool":"Add "+(section==="tools"?"tool":section==="plans"?"plan":section==="announcements"?"announcement":section==="api"?"integration":section==="developer"?"resource":"setting")}</h4><div className="admin-form-grid"><input placeholder={section==="settings"||section==="appearance"?"Setting key":"Name / title"} value={form.name||""} onChange={e=>setForm(v=>({...v,name:e.target.value}))}/>{section==="tools"&&<><input placeholder="Tool icon (e.g. Globe, Search, MapPin)" value={form.icon||"Wrench"} onChange={e=>setForm(v=>({...v,icon:e.target.value}))}/><select value={form.handler||"custom"} onChange={e=>setForm(v=>({...v,handler:e.target.value}))}><option value="custom">Custom HTTPS API</option><option value="ip">Built-in IP lookup</option><option value="domain">Built-in domain lookup</option><option value="dns">Built-in DNS lookup</option><option value="email">Built-in email validation</option><option value="url">Built-in URL analysis</option><option value="username">Built-in username links</option><option value="social">Built-in social links</option><option value="breach">Built-in account self-check</option><option value="image">Built-in reverse image links</option></select><input placeholder="API URL (use {} for query; required for custom API)" value={form.url||""} onChange={e=>setForm(v=>({...v,url:e.target.value}))}/><input placeholder="Category" value={form.category||""} onChange={e=>setForm(v=>({...v,category:e.target.value}))}/><input placeholder="Input label" value={form.input_label||"Enter query"} onChange={e=>setForm(v=>({...v,input_label:e.target.value}))}/><input type="number" min="0" max="100000" step="0.01" placeholder="INR charged per query (e.g. 1.50)" value={form.price_inr??"0"} onChange={e=>setForm(v=>({...v,price_inr:e.target.value}))}/></>}{section==="plans"&&<input placeholder="Price (INR)" value={form.price||""} onChange={e=>setForm(v=>({...v,price:e.target.value}))}/>}{section==="plans"&&<><input placeholder="Wallet bonus (₹)" value={form.credits||""} onChange={e=>setForm(v=>({...v,credits:e.target.value}))}/><input placeholder="Duration days" value={form.duration||"30"} onChange={e=>setForm(v=>({...v,duration:e.target.value}))}/></>}{(section==="api"||section==="developer")&&<input placeholder="Public URL" value={form.url||""} onChange={e=>setForm(v=>({...v,url:e.target.value}))}/>}{section==="developer"&&<input placeholder="Resource type" value={form.type||"documentation"} onChange={e=>setForm(v=>({...v,type:e.target.value}))}/>}{section==="settings"||section==="appearance"?<textarea placeholder='JSON value, e.g. {"theme":"blue"}' value={form.value||""} onChange={e=>setForm(v=>({...v,value:e.target.value}))}/>:<textarea placeholder="Description / body" value={form.description||""} onChange={e=>setForm(v=>({...v,description:e.target.value}))}/>}</div><div className="admin-form-foot"><label><input type="checkbox" checked={form.enabled===undefined&&section==="tools" ? true : form.enabled==="true"} onChange={e=>setForm(v=>({...v,enabled:e.target.checked?"true":"false"}))}/>{section==="announcements"?"Publish now":section==="api"?"Enable integration":section==="tools"?"Enable tool":"Enabled"}</label><button className="admin-primary" disabled={saving||!form.name?.trim()} onClick={saveRecord}>{saving?"Saving…":editingToolId?"Update tool":"Save"}</button>{editingToolId&&<button className="admin-small" onClick={()=>{setEditingToolId("");setForm({});}}>Cancel edit</button>}</div></div>}
         {renderRows()}
+        {selectedUser&&<div className="admin-user-modal-backdrop" onClick={()=>setSelectedUser(null)}><section className="admin-user-modal" onClick={e=>e.stopPropagation()}>
+          <div className="admin-user-modal-head"><div><h2>{valueText(selectedUser.display_name||selectedUser.username||"User details")}</h2><small>{valueText(selectedUser.email)} · @{valueText(selectedUser.username)}</small></div><button className="admin-small" onClick={()=>setSelectedUser(null)}>Close</button></div>
+          <div className="admin-info-grid"><div><small>User ID</small><b className="mono">{valueText(selectedUser.id)}</b></div><div><small>Status</small><b>{valueText(selectedUser.status)}</b></div><div><small>Profile image</small><b>{selectedUser.avatar_url?"Available":"Not set"}</b></div><div><small>Wallet</small><b>{rupees(selectedUser.wallet_balance)}</b></div><div><small>Created</small><b>{dateText(selectedUser.created_at)}</b></div><div><small>Last updated</small><b>{dateText(selectedUser.updated_at)}</b></div></div>
+          {userDetailLoading?<div className="admin-empty"><span className="admin-spinner"/>Loading payments and usage history…</div>:<>
+            <h3>User payments ({userDetail.payments.length})</h3><div className="admin-table-wrap"><table><thead><tr><th>Date</th><th>Amount</th><th>Type</th><th>Status</th><th>Reference</th></tr></thead><tbody>{userDetail.payments.map((p,i)=><tr key={String(p.id||i)}><td>{dateText(p.created_at)}</td><td>{rupees(p.amount_inr)}</td><td>{valueText(p.payment_type)}</td><td>{valueText(p.status)}</td><td>{valueText(p.provider_reference)}</td></tr>)}</tbody></table>{!userDetail.payments.length&&<div className="admin-empty">No payment records found.</div>}</div>
+            <h3>Tool usage ({userDetail.queries.length})</h3><div className="admin-table-wrap"><table><thead><tr><th>Date</th><th>Tool</th><th>Query summary</th></tr></thead><tbody>{userDetail.queries.map((q,i)=><tr key={String(q.id||i)}><td>{dateText(q.created_at)}</td><td>{valueText(q.tool_slug)}</td><td>{valueText(q.input_summary)}</td></tr>)}</tbody></table>{!userDetail.queries.length&&<div className="admin-empty">No query history found.</div>}</div>
+            <h3>Wallet ledger ({userDetail.wallet.length})</h3><div className="admin-table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>Balance after</th><th>Description</th></tr></thead><tbody>{userDetail.wallet.map((w,i)=><tr key={String(w.id||i)}><td>{dateText(w.created_at)}</td><td>{valueText(w.transaction_type)}</td><td>{rupees(w.amount_inr)}</td><td>{rupees(w.balance_after)}</td><td>{valueText(w.description)}</td></tr>)}</tbody></table>{!userDetail.wallet.length&&<div className="admin-empty">No wallet transactions found.</div>}</div>
+          </>}
+        </section></div>}
       </section>}
     </main>
   </div>;
