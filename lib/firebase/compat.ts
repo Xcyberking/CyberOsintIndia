@@ -264,6 +264,12 @@ export function createClient(_url?: string, _key?: string) {
         const p: any = provider === "github" ? new GithubAuthProvider() : new GoogleAuthProvider();
         if (provider !== "github") p.setCustomParameters({ prompt: "select_account" });
         try {
+          // Prefer full-page redirects on phones; embedded mobile browsers often block popups.
+          const isMobile = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+          if (isMobile) {
+            await signInWithRedirect(firebaseAuth, p);
+            return { error: null };
+          }
           const result = await signInWithPopup(firebaseAuth, p);
           if (!result.user.emailVerified) {
             await signOut(firebaseAuth);
@@ -277,7 +283,6 @@ export function createClient(_url?: string, _key?: string) {
           const code = (e as { code?: string })?.code || "";
           if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return { error: null };
           if (code === "auth/popup-blocked") {
-            // Popup blocked (common on mobile in-app browsers): fall back to a full-page redirect.
             try { await signInWithRedirect(firebaseAuth, p); return { error: null }; } catch (e2) { return { error: err(e2) }; }
           }
           return { error: err(e) };
