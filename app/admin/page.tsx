@@ -31,6 +31,7 @@ const sections: Section[] = [
   {key:"announcements",label:"Announcements",table:"announcements",description:"Publish service notices and updates",icon:Megaphone},
   {key:"backup",label:"Backup & Restore",description:"Database backup guidance and restore checklist",icon:Database},
   {key:"support",label:"Support Center",table:"support_tickets",description:"Review user support requests",icon:Ticket},
+  {key:"logs",label:"Admin Activity Log",table:"admin_audit_logs",description:"Track administrator account, wallet and payment actions",icon:FileClock},
   {key:"analytics",label:"Site Analytics",description:"Live counts from your configured database tables",icon:Activity},
   {key:"about",label:"About CyberX OSINT",description:"Project details and safety boundaries",icon:ShieldCheck}
 ];
@@ -390,6 +391,9 @@ export default function AdminPage() {
     }
   }
 
+  async function logAdminAction(action:string,targetUserId:string,details:string){
+    try{const token=await authUser?.getIdToken?.();if(!token)return;await fetch("/api/admin/audit",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({action,target_user_id:targetUserId,details})});}catch{}
+  }
   async function updateUser(id:string){
     if(!backend)return;
     const edit=userEdits[id]||{role:"user",status:"active",delta:"0",reason:"Admin adjustment"};
@@ -397,7 +401,7 @@ export default function AdminPage() {
     if(!Number.isFinite(delta)||Math.abs(delta)>100000){setMessage("Wallet adjustment must be a number between -₹100000 and ₹100000.");return;}
     const {error}=await backend.rpc("admin_update_user",{target_user_id:id,new_role:edit.role,new_status:edit.status,credit_delta:delta,credit_reason:edit.reason||"Admin adjustment"});
     if(error)setMessage(error.message);
-    else {setMessage("User account updated.");setUserEdits(v=>{const next={...v};delete next[id];return next;});await loadRows();await loadCounts();}
+    else {setMessage("User account updated.");await logAdminAction("user_update",id,"Role/status/wallet updated: "+edit.role+" / "+edit.status+" / "+rupees(delta));setUserEdits(v=>{const next={...v};delete next[id];return next;});await loadRows();await loadCounts();}
   }
   async function clearUserWallet(row:Row){
     if(!backend)return;
@@ -412,7 +416,7 @@ export default function AdminPage() {
       credit_reason:"Administrator cleared wallet balance"
     });
     setMessage(error?error.message:"Wallet cleared for "+identity+".");
-    if(!error){await loadRows();await loadCounts();}
+    if(!error){await logAdminAction("wallet_clear",id,"Cleared "+rupees(current));await loadRows();await loadCounts();}
   }
   async function openUserDetails(row:Row){
     const id=String(row.id||"");
@@ -492,7 +496,7 @@ export default function AdminPage() {
     if(!planId){setMessage("Choose a plan first.");return;}
     const {error}=await backend.rpc("admin_assign_plan",{p_target_user_id:userId,p_plan_id:planId,p_add_credits:true});
     setMessage(error?error.message:"Plan assigned and its wallet bonus added.");
-    if(!error){setPlanEdits(v=>({...v,[userId]:""}));await loadRows();}
+    if(!error){await logAdminAction("plan_assign",userId,"Assigned plan "+planId);setPlanEdits(v=>({...v,[userId]:""}));await loadRows();}
   }
   async function publishAnnouncement(id:string,published:boolean){
     if(!backend)return;
@@ -581,11 +585,12 @@ export default function AdminPage() {
     {title:"ACCOUNT",keys:["profile"] as SectionKey[]},
     {title:"MANAGEMENT",keys:["users","banned","tools","plans","payments","credits","wallet","redeem","referrals"] as SectionKey[]},
     {title:"CONFIGURATION",keys:["settings","announcements","backup"] as SectionKey[]},
-    {title:"OPERATIONS",keys:["support","about"] as SectionKey[]}
+    {title:"OPERATIONS",keys:["support","logs","about"] as SectionKey[]}
   ];
   const renderRows=()=>{
     if(loading)return <div className="admin-empty"><div className="admin-spinner"/>Loading records…</div>;
     if(!filtered.length)return <div className="admin-empty">No records found. Apply the database setup SQL and add your first records.</div>;
+    if(section==="logs")return <div className="admin-table-wrap"><table><thead><tr><th>Date</th><th>Administrator</th><th>Action</th><th>Target user</th><th>Details</th></tr></thead><tbody>{filtered.map((row,i)=><tr key={String(row.id||i)}><td>{dateText(row.created_at)}</td><td>{valueText(row.actor_email||row.actor_uid)}</td><td>{valueText(row.action)}</td><td className="mono">{valueText(row.target_user_id)}</td><td>{valueText(row.details)}</td></tr>)}</tbody></table></div>;
     if(section==="redeem")return <div className="admin-records">{filtered.map(row=><div className="admin-record" key={String(row.code||row.id)}><div className="admin-record-icon"><Ticket size={18}/></div><div className="admin-record-main"><strong className="mono">{valueText(row.code||row.id)}</strong><small>{rupees(row.credits)} wallet credit · {valueText(row.used_count||0)} / {valueText(row.max_uses)} uses · {row.active===false?"Inactive":"Active"}</small><small>Created: {dateText(row.created_at)}</small></div>{row.active!==false&&<button className="admin-small" onClick={()=>void deactivateRedeemCode(String(row.code||row.id))}>Deactivate</button>}<span className="admin-tag">{row.active===false?"Inactive":"Active"}</span></div>)}</div>;
     if(section==="credits")return <div className="admin-table-wrap"><table><thead><tr><th>Email</th><th>Username</th><th>Wallet balance</th><th>Action</th></tr></thead><tbody>{filtered.map(row=><tr key={String(row.id)}><td>{valueText(row.email)}</td><td>{valueText(row.username||row.display_name||"—")}</td><td><strong>{rupees(row.wallet_balance)}</strong></td><td><button className="admin-small" disabled={Number(row.wallet_balance||0)<=0} onClick={()=>void clearUserWallet(row)}>Clear wallet</button></td></tr>)}</tbody></table></div>;
     if(section==="wallet")return <div className="admin-table-wrap"><table><thead><tr><th>Date</th><th>User</th><th>Type</th><th>Amount</th><th>Balance after</th><th>Note</th></tr></thead><tbody>{filtered.map(row=><tr key={String(row.id)}><td>{dateText(row.created_at)}</td><td className="mono">{String(row.user_id||"").slice(0,8)}…</td><td>{valueText(row.transaction_type).replaceAll("_"," ")}</td><td><strong>{Number(row.amount_inr||0)>=0?"+":"−"}{rupees(Math.abs(Number(row.amount_inr||0)))}</strong></td><td>{rupees(row.balance_after)}</td><td>{valueText(row.description)}</td></tr>)}</tbody></table></div>;
