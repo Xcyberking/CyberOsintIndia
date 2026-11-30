@@ -212,8 +212,14 @@ export default function HomePage() {
       // Run administrator-defined APIs on the server so browser CORS does not block results.
       if(configuredTool && configuredApi){
         if(!backend)throw new Error("Firebase Authentication is unavailable.");
-        const {data:proxyResult,error:proxyError}=await backend.functions.invoke("run-custom-tool",{body:{slug:configuredTool.slug,query:query.trim()}});
-        if(proxyError||proxyResult?.error)throw new Error(proxyError?.message||proxyResult.error);
+        const {data:{user}}=await backend.auth.getUser();
+        if(!user?.getIdToken)throw new Error("Please sign in again.");
+        const token=await user.getIdToken();
+        // Use the Next.js server route that performs the wallet debit and refunds
+        // automatically if the upstream custom API request fails.
+        const proxyResponse=await fetch("/api/tools/run",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({slug:configuredTool.slug,query:query.trim()})});
+        const proxyResult=await proxyResponse.json().catch(()=>({}));
+        if(!proxyResponse.ok||proxyResult?.error)throw new Error(proxyResult?.error||"Custom API query failed.");
         data=proxyResult.result;
         if(typeof proxyResult.remaining_wallet==="number")setWalletBalance(proxyResult.remaining_wallet);
       } else if (tool === "ip") {
