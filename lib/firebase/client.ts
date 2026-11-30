@@ -1,5 +1,5 @@
 import { getApp, getApps, initializeApp } from "firebase/app";
-import { getAuth } from "firebase/auth";
+import { browserLocalPersistence, getAuth, indexedDBLocalPersistence, setPersistence } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 
@@ -20,5 +20,14 @@ export const firebaseApp = firebaseConfigured()
   ? (getApps().length ? getApp() : initializeApp(config))
   : null;
 export const firebaseAuth = firebaseApp ? getAuth(firebaseApp) : null;
+
+// Stay signed in until the person presses Logout. Never fall back to session-only storage:
+// IndexedDB first, then localStorage if IndexedDB is blocked (some in-app browsers).
+if (firebaseAuth && typeof window !== "undefined") {
+  setPersistence(firebaseAuth, indexedDBLocalPersistence)
+    .catch(() => setPersistence(firebaseAuth, browserLocalPersistence))
+    .catch(() => {});
+}
+
 export const firestore = firebaseApp ? getFirestore(firebaseApp) : null;
 export const firebaseStorage = firebaseApp && config.storageBucket ? getStorage(firebaseApp) : null;

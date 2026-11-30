@@ -5,6 +5,11 @@ import { adminDb, adminAuth, verifyBearer } from "@/lib/firebase/admin";
 export const runtime = "nodejs";
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
 const cookieName="cx_admin_verified";
+// Admin session lasts until the admin presses Logout. It is renewed on every panel load,
+// so it only lapses after a full year without opening the panel (browsers cap cookies near 400 days).
+const SESSION_MS=365*24*60*60*1000;
+const SESSION_SECONDS=Math.floor(SESSION_MS/1000);
+const readToken=(request:Request)=>request.headers.get("cookie")?.split(";").map(x=>x.trim()).find(x=>x.startsWith(cookieName+"="))?.slice(cookieName.length+1)||"";
 const identity=async(request:Request)=>{
   const decoded=await verifyBearer(request);
   const user=await adminAuth().getUser(decoded.uid);
@@ -14,7 +19,7 @@ const identity=async(request:Request)=>{
   return {decoded,profile:profile.data()||{}};
 };
 const currentSession=async(request:Request,uid:string)=>{
-  const token=request.headers.get("cookie")?.split(";").map(x=>x.trim()).find(x=>x.startsWith(cookieName+"="))?.slice(cookieName.length+1);
+  const token=readToken(request);
   if(!token)return false;
   const snap=await adminDb().collection("admin_2fa_sessions").doc(hash(token)).get();
   const data=snap.data();
@@ -22,12 +27,12 @@ const currentSession=async(request:Request,uid:string)=>{
 };
 const issueSession=async(uid:string)=>{
   const token=randomBytes(32).toString("hex");
-  const expiresAt=Date.now()+24*60*60*1000;
+  const expiresAt=Date.now()+SESSION_MS;
   await adminDb().collection("admin_2fa_sessions").doc(hash(token)).set({uid,createdAt:Date.now(),expiresAt});
   return {token,expiresAt};
 };
 const setCookie=(response:NextResponse,token:string)=>{
-  response.cookies.set(cookieName,token,{httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"strict",path:"/",maxAge:86400});
+  response.cookies.set(cookieName,token,{httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"strict",path:"/",maxAge:SESSION_SECONDS});
 };
 const maskedIp=(request:Request)=>{
   const raw=(request.headers.get("x-forwarded-for")||"").split(",")[0].trim();
@@ -42,7 +47,13 @@ export async function GET(request:Request){
     const settings=settingsSnap.data()||{};
     const enabled=settings.enabled===true;
     const verified=await currentSession(request,decoded.uid);
-    return NextResponse.json({enabled,verified,expiresIn:verified?86400:0,botConfigured:Boolean(settings.botToken&&settings.chatId)});
+    const response=NextResponse.json({enabled,verified,expiresIn:verified?SESSION_SECONDS:0,botConfigured:Boolean(settings.botToken&&settings.chatId)});
+    if(verified){
+      const token=readToken(request);
+      await adminDb().collection("admin_2fa_sessions").doc(hash(token)).update({expiresAt:Date.now()+SESSION_MS}).catch(()=>{});
+      setCookie(response,token);
+    }
+    return response;
   }catch(e){return NextResponse.json({error:e instanceof Error?e.message:"Not authorized."},{status:403});}
 }
 export async function POST(request:Request){
@@ -97,7 +108,7 @@ export async function POST(request:Request){
       const issued=await issueSession(decoded.uid);const response=NextResponse.json({ok:true,verified:true,expiresAt:issued.expiresAt});setCookie(response,issued.token);return response;
     }
     if(body.action==="logout"){
-      const token=request.headers.get("cookie")?.split(";").map(x=>x.trim()).find(x=>x.startsWith(cookieName+"="))?.slice(cookieName.length+1);
+      const token=readToken(request);
       if(token)await db.collection("admin_2fa_sessions").doc(hash(token)).delete().catch(()=>{});
       const response=NextResponse.json({ok:true});response.cookies.set(cookieName,"",{httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"strict",path:"/",maxAge:0});return response;
     }
