@@ -4,7 +4,7 @@ import { firebaseAuth, firestore, firebaseStorage, firebaseConfigured } from "./
 import {
   createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut,
   onAuthStateChanged, sendPasswordResetEmail, sendEmailVerification,
-  updateProfile, GoogleAuthProvider, GithubAuthProvider, signInWithPopup, signInWithRedirect
+  updateProfile, updatePassword, reauthenticateWithCredential, EmailAuthProvider, GoogleAuthProvider, GithubAuthProvider, signInWithPopup, signInWithRedirect
 } from "firebase/auth";
 import {
   collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
@@ -230,6 +230,17 @@ export function createClient(_url?: string, _key?: string) {
           if (firebaseAuth) await signOut(firebaseAuth);
           return { error: null };
         } catch (e) { return { error: err(e) }; }
+      },
+      updatePassword: async ({ currentPassword, newPassword }: {currentPassword:string;newPassword:string}) => {
+        try {
+          const user=firebaseAuth?.currentUser;
+          if(!user||!user.email)throw new Error("Sign in with email and password to change your password.");
+          if(newPassword.length<8)throw new Error("New password must be at least 8 characters.");
+          const credential=EmailAuthProvider.credential(user.email,currentPassword);
+          await reauthenticateWithCredential(user,credential);
+          await updatePassword(user,newPassword);
+          return {error:null};
+        } catch(e) { return {error:err(e)}; }
       },
       signInWithPassword: async ({ email, password }: any) => {
         try {
