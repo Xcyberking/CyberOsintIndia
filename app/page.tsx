@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import ApiResponseViewer from "@/components/ApiResponseViewer";
 import { createClient } from "@/lib/firebase/compat";
 import {
   Activity, ArrowLeft, ArrowRight, Bell, CheckCircle2, ChevronRight, Clock3, CircleHelp, CreditCard,
@@ -573,7 +572,11 @@ export default function HomePage() {
   ];
   const navTo = (label: string) => { setPage(label); setMobileMenu(false); if(label==="Support")void loadSupportTickets(); if(label==="Store")void loadMyPayments(); };
   const PageIcon = selectedTool.icon;
-
+  const responsePayload = result && typeof result === "object" && !Array.isArray(result)
+    && typeof (result as Record<string, unknown>).response === "string"
+    && Object.keys(result as Record<string, unknown>).length === 1
+    ? (result as Record<string, unknown>).response
+    : result;
 
   if (page === "Login" || page === "Register") {
     return <div className="auth-wrap"><div className="auth-card">
@@ -649,7 +652,64 @@ export default function HomePage() {
           <p style={{margin:"8px 0 12px",color:"#7a4b00",fontSize:13,lineHeight:1.6}}>This query costs ₹{needDeposit.required.toFixed(2)} and your wallet has ₹{needDeposit.balance.toFixed(2)}. Deposit at least ₹{Math.max(0,needDeposit.required-needDeposit.balance).toFixed(2)} more to continue.</p>
           <button className="primary-btn" onClick={()=>{const shortfall=Math.max(0,needDeposit.required-needDeposit.balance);setDepositAmount(String(Math.min(50000,Math.max(10,Math.ceil(shortfall)))));setStoreMessage("");navTo("Store");}}>Add money to wallet <ArrowRight size={15} style={{verticalAlign:"middle"}}/></button>
         </div>}
-        {result !== null && <ApiResponseViewer result={result} title={selectedTool.title} />}
+        {result !== null && (
+          <section className="api-result-panel" aria-live="polite">
+            <div className="api-result-heading">
+              <div>
+                <span className="api-result-kicker">LIVE API RESULT</span>
+                <h3><CheckCircle2 size={19}/> {selectedTool.title} response</h3>
+                <small>{Array.isArray(responsePayload) ? responsePayload.length+" results" : responsePayload && typeof responsePayload==="object" ? Object.keys(responsePayload as Record<string,unknown>).length+" data fields" : "Original API response"}</small>
+              </div>
+              <div className="api-result-actions">
+                <button className="secondary-btn" type="button" onClick={()=>{void navigator.clipboard?.writeText(JSON.stringify(result,null,2));}}><Copy size={14}/> Copy JSON</button>
+                <button className="secondary-btn" type="button" onClick={()=>{
+                  const blob=new Blob([JSON.stringify(result,null,2)],{type:"application/json"});
+                  const downloadUrl=URL.createObjectURL(blob);
+                  const link=document.createElement("a");
+                  link.href=downloadUrl;
+                  link.download=(selectedTool.key||"tool")+"-response.json";
+                  document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(downloadUrl);
+                }}>Download JSON</button>
+              </div>
+            </div>
+            <div className="api-result-grid">
+              {typeof responsePayload==="string" ? (
+                <article className="api-field-card api-single-value">
+                  <div className="api-field-label">Response text</div>
+                  <pre className="api-text-response">{responsePayload || "The API returned an empty response."}</pre>
+                </article>
+              ) : Array.isArray(responsePayload) ? (
+                responsePayload.length ? responsePayload.map((value,index)=>(
+                  <article className="api-field-card" key={index}>
+                    <div className="api-field-label">Result {index+1}</div>
+                    {value===null||value===undefined ? <div className="api-field-value api-muted">—</div> :
+                      typeof value==="object" ? <pre className="api-nested-value">{JSON.stringify(value,null,2)}</pre> :
+                      <div className="api-field-value">{String(value)}</div>}
+                  </article>
+                )) : <article className="api-field-card api-single-value"><div className="api-field-value api-muted">The API returned an empty list.</div></article>
+              ) : responsePayload && typeof responsePayload==="object" ? (
+                Object.entries(responsePayload as Record<string,unknown>).length ? Object.entries(responsePayload as Record<string,unknown>).map(([key,value])=>(
+                  <article className="api-field-card" key={key}>
+                    <div className="api-field-label">{key.replace(/[_-]/g," ")}</div>
+                    {value===null||value===undefined ? <div className="api-field-value api-muted">—</div> :
+                      typeof value==="object" ? <pre className="api-nested-value">{JSON.stringify(value,null,2)}</pre> :
+                      <div className="api-field-value">{String(value)}</div>}
+                  </article>
+                )) : <article className="api-field-card api-single-value"><div className="api-field-value api-muted">The API returned an empty object.</div></article>
+              ) : (
+                <article className="api-field-card api-single-value">
+                  <div className="api-field-label">Response value</div>
+                  <div className="api-field-value">{responsePayload===null||responsePayload===undefined?"No response content":String(responsePayload)}</div>
+                </article>
+              )}
+            </div>
+            <details className="api-raw-details">
+              <summary>View raw JSON response</summary>
+              <div className="api-json-toolbar"><small>Original payload · formatted JSON</small><button className="secondary-btn" type="button" onClick={()=>{void navigator.clipboard?.writeText(JSON.stringify(result,null,2));}}><Copy size={13}/> Copy</button></div>
+              <pre>{JSON.stringify(result,null,2)}</pre>
+            </details>
+          </section>
+        )}
         <p className="notice"><ShieldCheck size={13} style={{verticalAlign:"middle",marginRight:5}}/>Use only information you are authorized to access. Results may be approximate or incomplete; verify important details with primary sources.</p>
       </div>}
 
