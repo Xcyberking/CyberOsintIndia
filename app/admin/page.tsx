@@ -297,7 +297,7 @@ export default function AdminPage() {
       const body=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(body.error||"Could not save Telegram security settings.");
       setSecurityBotToken("");setSecurityChatId("");setSecurityBotConfigured(Boolean(body.botConfigured&&body.chatConfigured));
-      setSecurityMessage(securityEnabled?"Telegram OTP security enabled. Next admin login will require OTP.":"Telegram OTP security disabled.");
+      setSecurityEnabled(true);setSecurityMessage("Telegram connected successfully. OTP protection is enabled. A test message was delivered to your Admin chat.");
     }catch(error){setSecurityMessage(error instanceof Error?error.message:"Could not save settings.");}
     finally{setSecuritySaving(false);}
   }
@@ -306,7 +306,7 @@ export default function AdminPage() {
     setTestBusy(true);setSecurityMessage("");
     try{
       const token=await authUser.getIdToken();
-      const response=await fetch("/api/admin/2fa",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({action:"test",botToken:securityBotToken.trim(),chatId:securityChatId.trim()})});
+      const response=await fetch("/api/admin/2fa",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({action:"test"})});
       const body=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(body.error||"Telegram test message failed.");
       setSecurityMessage("Test message sent to Telegram. Check the admin chat before enabling OTP.");
@@ -696,12 +696,21 @@ export default function AdminPage() {
       {section==="about"&&<div className="admin-panel"><div className="admin-about-logo"><Shield size={42}/></div><h2>CyberX OSINT</h2><p>Public-source research workspace with an Android-first interface and database-protected administration.</p><div className="admin-warning">Safety scope: public technical metadata and public links only. No private-person tracking, account intrusion, password discovery, leaked personal-data search, or precise location claims.</div><a href="https://github.com/Xcyberking/CyberOsintIndia" target="_blank" rel="noreferrer">Repository <ArrowRight size={15}/></a></div>}
       {section==="settings"&&<section className="admin-panel" style={{marginBottom:18}}>
         <div className="admin-panel-head"><div><h3><ShieldCheck size={18}/> Telegram Admin Two-Step Verification</h3><small>Your bot token and Admin chat ID stay saved until you explicitly disconnect them. Verified devices stay remembered with a rolling long-lived session.</small></div><span className="admin-tag">{securityEnabled?"OTP enabled":"OTP disabled"}</span></div>
-        <div className="admin-form-grid" style={{marginTop:14}}>
-          <label>Telegram Bot Token<input type="password" value={securityBotToken} onChange={e=>setSecurityBotToken(e.target.value)} placeholder={securityBotConfigured?"Saved securely — enter only to replace":"Paste bot token"} autoComplete="new-password"/></label>
-          <label>Admin Telegram Chat ID<input value={securityChatId} onChange={e=>setSecurityChatId(e.target.value)} placeholder={securityBotConfigured?"Saved — enter only to replace":"Your numeric Telegram chat ID"}/></label>
-        </div>
-        <label style={{display:"flex",alignItems:"center",gap:9,marginTop:14}}><input type="checkbox" checked={securityEnabled} onChange={e=>setSecurityEnabled(e.target.checked)}/> Enable Telegram OTP on admin login</label>
-        <div className="admin-form-foot"><div className="admin-btn-row"><button className="admin-small" disabled={testBusy||(!securityBotConfigured&&(!securityBotToken.trim()||!securityChatId.trim()))} onClick={()=>void testTelegram()}><Send size={13}/>{testBusy?"Sending…":"Send test message"}</button><button className="admin-small" disabled={securitySaving||!securityBotConfigured} onClick={()=>void disconnectTelegram()}>Disconnect bot</button></div><button className="admin-primary" disabled={securitySaving} onClick={()=>void saveTelegramSecurity()}><Save size={15}/>{securitySaving?"Saving…":"Save Telegram security"}</button></div>
+        {securityBotConfigured?<>
+          <div className="admin-telegram-connected" style={{marginTop:16}}>
+            <div className="admin-telegram-connected-icon"><CheckCircle2 size={22}/></div>
+            <div><strong>Telegram bot connected</strong><small>Bot token and Admin Chat ID are saved securely. OTP verification is enabled. Credentials will stay hidden until you disconnect.</small></div>
+            <span className="admin-tag">Connected</span>
+          </div>
+          <div className="admin-form-foot"><button className="admin-small" disabled={securitySaving} onClick={()=>void disconnectTelegram()}>Disconnect bot</button></div>
+        </>:<>
+          <div className="admin-form-grid" style={{marginTop:14}}>
+            <label>Telegram Bot Token<input type="password" value={securityBotToken} onChange={e=>setSecurityBotToken(e.target.value)} placeholder="Paste bot token from BotFather" autoComplete="new-password"/></label>
+            <label>Admin Telegram Chat ID<input value={securityChatId} onChange={e=>setSecurityChatId(e.target.value)} placeholder="Your numeric Telegram chat ID"/></label>
+          </div>
+          <p className="admin-hint">Press Connect once. The server checks the bot token with Telegram, sends a real test message to your Admin chat, then securely saves the credentials and enables OTP.</p>
+          <div className="admin-form-foot"><button className="admin-primary" disabled={securitySaving||!securityBotToken.trim()||!securityChatId.trim()} onClick={()=>void saveTelegramSecurity()}><Save size={15}/>{securitySaving?"Checking Telegram & connecting…":"Connect Telegram bot"}</button></div>
+        </>}
         {securityMessage&&<div className="admin-message" style={{marginTop:12}}>{securityMessage}</div>}
         <p className="admin-hint">The bot token and Admin chat ID are stored server-side and are never returned to the browser. They remain saved across redeploys and normal logins until you press Disconnect bot. OTP is requested when a device has not been verified or its remembered session is cleared.</p>
       </section>}
