@@ -632,7 +632,8 @@ export default function AdminPage() {
   };
 
   return <div className="admin-app">
-    <aside className="admin-sidebar">
+    {navOpen&&<button type="button" className="admin-nav-backdrop" aria-label="Close admin menu" onClick={()=>setNavOpen(false)}/>}
+    <aside className={"admin-sidebar"+(navOpen?" is-open":"")} aria-hidden={!navOpen}>
       <div className="admin-brand"><div className="admin-brand-mark"><Shield size={24}/></div><div><b>Cyber<span>X</span> OSINT</b><small>ADMIN CONTROL CENTER</small></div><button type="button" className="admin-drawer-close" aria-label="Close menu" onClick={()=>setNavOpen(false)}><X size={19}/></button></div>
       <div className="admin-nav-scroll">{navGroups.map(group=><div className="admin-nav-group" key={group.title}><div className="admin-nav-label">{group.title}</div>{group.keys.map(key=>{const item=sections.find(s=>s.key===key)!;const Icon=item.icon;return <button key={key} className={section===key?"active":""} onClick={()=>{setSection(key);setSearch("");setMessage("");setNavOpen(false);}}><Icon size={17}/>{item.label}</button>;})}</div>)}</div>
       <div className="admin-sidebar-foot"><div className="admin-avatar">CX</div><div><b>{authUser.email}</b><small>Super Administrator</small></div><button title="Logout" onClick={logout}><LogOut size={17}/></button></div>
