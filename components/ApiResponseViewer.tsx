@@ -7,7 +7,7 @@ type Props = { result: unknown; title: string };
 const PRIVATE_FIELD = /^(name|full.?name|first.?name|last.?name|father.?name|f.?name|mother.?name|address|home.?address|street|phone|mobile|alt|alternate.?number|email|aadhaar|aadhar|pan|passport|dob|date.?of.?birth|id|identity|identifier|customer.?id|person.?id)$/i;
 
 function redact(value: unknown, key = ""): unknown {
-  if (PRIVATE_FIELD.test(key.replace(/[_s-]/g, ""))) return "[REDACTED]";
+  if (PRIVATE_FIELD.test(key.replace(/[_\\s-]/g, ""))) return "[REDACTED]";
   if (Array.isArray(value)) return value.map((item) => redact(item));
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([childKey, child]) => [childKey, redact(child, childKey)]));
@@ -23,7 +23,7 @@ function parsePayload(input: unknown): { payload: unknown; htmlChallenge: boolea
   let value = input;
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
-    if (Object.keys(record).length === 1 && typeof record.response === "string") value = record.response;
+    if (typeof record.response === "string") value = record.response;
   }
   if (typeof value === "string") {
     if (isHtmlChallenge(value)) return { payload: null, htmlChallenge: true };
