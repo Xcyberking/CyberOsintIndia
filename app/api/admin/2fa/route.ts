@@ -104,16 +104,22 @@ export async function POST(request:Request){
     }
     if(body.action==="settings"){
       if(settings.enabled===true&&!await currentSession(request,decoded.uid))throw new Error("Verify the current Telegram OTP before changing security settings.");
-      const botToken=String(body.botToken||"").trim();
-      const chatId=String(body.chatId||"").trim();
-      const enabled=body.enabled===true;
-      if(enabled&&!(botToken||settings.botToken)&&!(chatId||settings.chatId))throw new Error("Add the Telegram bot token and Admin chat ID before enabling 2FA.");
-      if(enabled&&!(botToken||settings.botToken))throw new Error("Telegram bot token is required.");
-      if(enabled&&!(chatId||settings.chatId))throw new Error("Admin Telegram chat ID is required.");
-      const storedBotToken=botToken?encryptSecret(botToken):(settings.botToken?(String(settings.botToken).startsWith("enc:v1:")?settings.botToken:encryptSecret(String(settings.botToken))):"");
-      await settingsRef.set({botToken:storedBotToken,chatId:chatId||settings.chatId||"",enabled,updatedAt:Date.now(),updatedBy:decoded.uid},{merge:true});
-      const response=NextResponse.json({ok:true,enabled,botConfigured:Boolean(botToken||settings.botToken),chatConfigured:Boolean(chatId||settings.chatId)});
-      if(enabled&&!await currentSession(request,decoded.uid)){const issued=await issueSession(decoded.uid);setCookie(response,issued.token);}
+      const botToken=String(body.botToken||"").trim()||decryptSecret(settings.botToken);
+      const chatId=String(body.chatId||"").trim()||String(settings.chatId||"");
+      if(!botToken)throw new Error("Telegram bot token is required.");
+      if(!chatId)throw new Error("Admin Telegram Chat ID is required.");
+      // Validate the token against Telegram and prove that the supplied chat can receive messages
+      // before persisting credentials or enabling two-step verification.
+      const meResponse=await fetch("https://api.telegram.org/bot"+botToken+"/getMe",{signal:AbortSignal.timeout(10000)});
+      const meBody=await meResponse.json().catch(()=>({}));
+      if(!meResponse.ok||meBody.ok!==true||!meBody.result?.id)throw new Error("Telegram rejected this bot token. Check the token from BotFather.");
+      const adminName=String(profile.display_name||decoded.email||"Admin").slice(0,80);
+      const test=await sendTelegram(botToken,chatId,"CyberX OSINT connected successfully.\nBot: @"+String(meBody.result.username||"bot")+"\nAdmin: "+adminName+"\nTelegram OTP protection is now enabled for this admin account.");
+      if(!test.ok)throw new Error("Bot token is valid, but Telegram could not send a message to this Admin Chat ID"+(test.description?": "+test.description:"")+". Open the bot chat and press Start, then check the Chat ID.");
+      const storedBotToken=encryptSecret(botToken);
+      await settingsRef.set({botToken:storedBotToken,chatId,enabled:true,botUsername:String(meBody.result.username||""),botId:String(meBody.result.id),updatedAt:Date.now(),updatedBy:decoded.uid},{merge:true});
+      const response=NextResponse.json({ok:true,enabled:true,connected:true,botConfigured:true,chatConfigured:true,botUsername:String(meBody.result.username||"")});
+      if(!await currentSession(request,decoded.uid)){const issued=await issueSession(decoded.uid);setCookie(response,issued.token);}
       return response;
     }
     if(body.action==="disconnect"){
