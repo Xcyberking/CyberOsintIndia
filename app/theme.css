@@ -191,3 +191,10 @@ html[data-theme] .admin-topbar h1{font-family:'Space Grotesk','DM Sans',sans-ser
 @keyframes cxPop{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
 @media(max-width:650px){.cx-theme{bottom:calc(84px + env(safe-area-inset-bottom));right:12px}.cx-theme-fab{width:44px;height:44px}}
 @media(prefers-reduced-motion:reduce){html[data-theme] .primary-btn::after,html[data-theme] .admin-primary::after,html[data-theme] .admin-small::after{display:none}html[data-theme] *{transition:none!important}}
+
+
+/* Premium response details stay readable in every selected theme */
+html[data-theme] .api-text-response{background:linear-gradient(145deg,var(--t-deep),var(--t-mid));color:#f2f7ff;border:1px solid rgba(var(--t-rgb),.28);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+html[data-theme] .api-nested-value{background:linear-gradient(180deg,#fff,#f5f8ff);border-color:rgba(var(--t-rgb),.2);color:#17365d}
+html[data-theme] .api-json-toolbar small{color:var(--t-accent2)}
+html[data-theme] .api-result-actions .secondary-btn,html[data-theme] .api-json-toolbar .secondary-btn{border-color:rgba(var(--t-rgb),.28);color:var(--t-accent2)}
