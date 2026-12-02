@@ -89,6 +89,10 @@ export default function AdminPage() {
   const [referralRewardForm,setReferralRewardForm]=useState({signup:"3",referred:"7",referrer:"3"});
   const [referralSettingsSaving,setReferralSettingsSaving]=useState(false);
   const [adminProfileDraft,setAdminProfileDraft]=useState({display_name:"",username:"",bio:""});
+  const [adminAvatarUrl,setAdminAvatarUrl]=useState("");
+  const [avatarUploading,setAvatarUploading]=useState(false);
+  const [passwordDraft,setPasswordDraft]=useState({current:"",next:"",confirm:""});
+  const [passwordSaving,setPasswordSaving]=useState(false);
   const [adminProfileSaving,setAdminProfileSaving]=useState(false);
   const [redeemDraft,setRedeemDraft]=useState({code:"",credits:"25",maxUses:"10"});
   const [redeemSaving,setRedeemSaving]=useState(false);
@@ -239,10 +243,11 @@ export default function AdminPage() {
   useEffect(()=>{
     if(!backend||!isAdmin||!authUser)return;
     let active=true;
-    void backend.from("profiles").select("display_name,username,bio").eq("id",authUser.id).maybeSingle().then(({data,error}:{data:Record<string,unknown>|null;error:{message:string}|null})=>{
+    void backend.from("profiles").select("display_name,username,bio,avatar_url").eq("id",authUser.id).maybeSingle().then(({data,error}:{data:Record<string,unknown>|null;error:{message:string}|null})=>{
       if(!active)return;
       if(error){setMessage("Could not load admin profile: "+error.message);return;}
       setAdminProfileDraft({display_name:String(data?.display_name||""),username:String(data?.username||""),bio:String(data?.bio||"")});
+      setAdminAvatarUrl(String(data?.avatar_url||""));
     });
     return ()=>{active=false;};
   },[isAdmin,authUser?.id]);
@@ -307,6 +312,47 @@ export default function AdminPage() {
       setSecurityMessage("Test message sent to Telegram. Check the admin chat before enabling OTP.");
     }catch(error){setSecurityMessage(error instanceof Error?error.message:"Telegram test message failed.");}
     finally{setTestBusy(false);}
+  }
+  async function uploadAdminAvatar(file:File){
+    if(!backend||!authUser)return;
+    if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>5*1024*1024){setMessage("Profile photo must be PNG, JPG or WebP and no larger than 5 MB.");return;}
+    setAvatarUploading(true);setMessage("");
+    try{
+      const extension=file.type==="image/png"?"png":file.type==="image/webp"?"webp":"jpg";
+      const path="admin/"+authUser.id+"/avatar-"+Date.now()+"."+extension;
+      const uploaded=await backend.storage.from("cyberx-site-media").upload(path,file,{upsert:true});
+      if(uploaded.error)throw new Error(uploaded.error.message||"Could not upload profile photo.");
+      const signed=await backend.storage.from("cyberx-site-media").createSignedUrl(path,604800);
+      if(signed.error||!signed.data?.signedUrl)throw new Error(signed.error?.message||"Could not create profile photo URL.");
+      const url=String(signed.data.signedUrl);
+      const saved=await backend.from("profiles").update({avatar_url:url,updated_at:new Date().toISOString()}).eq("id",authUser.id);
+      if(saved.error)throw new Error(saved.error.message);
+      setAdminAvatarUrl(url);setMessage("Administrator profile photo updated.");
+    }catch(error){setMessage(error instanceof Error?error.message:"Profile photo upload failed.");}
+    finally{setAvatarUploading(false);}
+  }
+  async function changeAdminPassword(){
+    if(!backend)return;
+    if(passwordDraft.next.length<8){setMessage("New password must be at least 8 characters.");return;}
+    if(passwordDraft.next!==passwordDraft.confirm){setMessage("New password and confirmation do not match.");return;}
+    setPasswordSaving(true);setMessage("");
+    const result=await backend.auth.updatePassword({currentPassword:passwordDraft.current,newPassword:passwordDraft.next});
+    if(result.error)setMessage(result.error.message||"Could not update password.");
+    else{setPasswordDraft({current:"",next:"",confirm:""});setMessage("Admin password updated successfully.");}
+    setPasswordSaving(false);
+  }
+  async function disconnectTelegram(){
+    if(!backend||!authUser?.getIdToken||!window.confirm("Disconnect the saved Telegram bot and Admin chat ID? OTP login protection will be disabled."))return;
+    setSecuritySaving(true);setSecurityMessage("");
+    try{
+      const token=await authUser.getIdToken();
+      const response=await fetch("/api/admin/2fa",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({action:"disconnect"})});
+      const body=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(body.error||"Could not disconnect Telegram.");
+      setSecurityEnabled(false);setSecurityBotConfigured(false);setSecurityBotToken("");setSecurityChatId("");
+      setSecurityMessage("Telegram bot and Admin chat ID disconnected by admin.");
+    }catch(error){setSecurityMessage(error instanceof Error?error.message:"Could not disconnect Telegram.");}
+    finally{setSecuritySaving(false);}
   }
   async function saveAdminProfile(){
     if(!backend||!authUser)return;
@@ -643,21 +689,21 @@ export default function AdminPage() {
       <div className="admin-subtitle">{active.description}</div>
       {message&&<div className="admin-message"><CheckCircle2 size={16}/>{message}<button onClick={()=>setMessage("")}><X size={15}/></button></div>}
       {section==="dashboard"&&<><section className="admin-welcome"><div><span>ADMINISTRATOR WORKSPACE</span><h2>Welcome back, CyberKing 👑</h2><p>Manage users, public-source tools, per-query pricing, wallets and site operations from one place.</p></div><div className="admin-welcome-icon"><ShieldCheck size={48}/></div></section><div className="admin-stat-grid">{[{label:"Total users",value:counts.profiles||0,icon:Users},{label:"Available tools",value:counts.tools||0,icon:Wrench},{label:"Premium plans",value:counts.premium_plans||0,icon:Crown},{label:"Support tickets",value:counts.support_tickets||0,icon:Ticket},{label:"Payment records",value:counts.payment_records||0,icon:CreditCard},{label:"Referrals",value:counts.referral_claims||0,icon:Activity}].map(card=>{const Icon=card.icon;return <div className="admin-stat" key={card.label}><div><small>{card.label}</small><b>{card.value.toLocaleString()}</b></div><span><Icon size={21}/></span></div>})}</div><div className="admin-dashboard-grid"><div className="admin-panel"><h3><Zap size={18}/> Quick Actions</h3><div className="admin-quick-grid">{[{key:"users" as SectionKey,label:"Manage Users",icon:Users},{key:"tools" as SectionKey,label:"Manage Tools & Prices",icon:Wrench},{key:"payments" as SectionKey,label:"Review Deposits",icon:CreditCard},{key:"wallet" as SectionKey,label:"Wallet Ledger",icon:FileClock},{key:"announcements" as SectionKey,label:"Announcement",icon:Megaphone},{key:"redeem" as SectionKey,label:"Redeem Codes",icon:Ticket}].map(a=>{const Icon=a.icon;return <button key={a.key} onClick={()=>setSection(a.key)}><Icon size={22}/>{a.label}<ChevronRight size={15}/></button>})}</div></div><div className="admin-panel"><h3><ShieldCheck size={18}/> Security checklist</h3><ul className="admin-checks"><li><CheckCircle2/> Admin role verified from database</li><li><CheckCircle2/> Firestore security rules deployed</li><li><CheckCircle2/> Public API keys only in browser</li><li><CheckCircle2/> Private person tracking disabled</li></ul></div></div></>}
-      {section==="profile"&&<section className="admin-panel" style={{maxWidth:760}}><div className="admin-panel-head"><div><h3><UserCircle size={18}/> My Administrator Profile</h3><small>View and update the profile connected to your verified admin login.</small></div><span className="admin-tag">Admin</span></div><div className="admin-info-grid"><div><small>Login email</small><b>{authUser.email||"—"}</b></div><div><small>Account role</small><b>Administrator</b></div><div><small>Auth user ID</small><b className="mono">{authUser.id}</b></div></div><div className="admin-form-grid" style={{marginTop:18}}><input value={adminProfileDraft.display_name} onChange={e=>setAdminProfileDraft(v=>({...v,display_name:e.target.value}))} placeholder="Display name" maxLength={60}/><input value={adminProfileDraft.username} onChange={e=>setAdminProfileDraft(v=>({...v,username:e.target.value.replace(/[^a-zA-Z0-9_]/g,"").slice(0,24)}))} placeholder="Username (3–24 characters)" maxLength={24}/></div><textarea value={adminProfileDraft.bio} onChange={e=>setAdminProfileDraft(v=>({...v,bio:e.target.value}))} placeholder="Profile bio" rows={4} maxLength={240} style={{width:"100%",marginTop:12}}/><div className="admin-form-foot"><button className="admin-primary" disabled={adminProfileSaving} onClick={()=>void saveAdminProfile()}><Save size={15}/>{adminProfileSaving?"Saving…":"Save profile"}</button></div></section>}
+      {section==="profile"&&<div style={{display:"grid",gap:16,maxWidth:760}}><section className="admin-panel"><div className="admin-panel-head"><div><h3><UserCircle size={18}/> My Administrator Profile</h3><small>Update your public admin identity and profile photo.</small></div><span className="admin-tag">Admin</span></div><div className="admin-profile-photo-row"><div className="admin-profile-photo">{adminAvatarUrl?<img src={adminAvatarUrl} alt="Admin profile"/>:(adminProfileDraft.display_name||authUser.email||"A").slice(0,1).toUpperCase()}</div><div><strong>Profile photo</strong><small>PNG, JPG or WebP · max 5 MB</small><label className="admin-small admin-file-label">{avatarUploading?"Uploading…":"Upload photo"}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={avatarUploading} onChange={e=>{const file=e.target.files?.[0];if(file)void uploadAdminAvatar(file);e.currentTarget.value="";}}/></label></div></div><div className="admin-info-grid"><div><small>Login email</small><b>{authUser.email||"—"}</b></div><div><small>Account role</small><b>Administrator</b></div><div><small>Auth user ID</small><b className="mono">{authUser.id}</b></div></div><div className="admin-form-grid" style={{marginTop:18}}><label>Display name<input value={adminProfileDraft.display_name} onChange={e=>setAdminProfileDraft(v=>({...v,display_name:e.target.value}))} placeholder="Display name" maxLength={60}/></label><label>Username<input value={adminProfileDraft.username} onChange={e=>setAdminProfileDraft(v=>({...v,username:e.target.value.replace(/[^a-zA-Z0-9_]/g,"").slice(0,24)}))} placeholder="Username (3–24 characters)" maxLength={24}/></label></div><label style={{display:"block",marginTop:12}}>Bio<textarea value={adminProfileDraft.bio} onChange={e=>setAdminProfileDraft(v=>({...v,bio:e.target.value}))} placeholder="Profile bio" rows={4} maxLength={240} style={{width:"100%"}}/></label><div className="admin-form-foot"><button className="admin-primary" disabled={adminProfileSaving} onClick={()=>void saveAdminProfile()}><Save size={15}/>{adminProfileSaving?"Saving…":"Save profile"}</button></div></section><section className="admin-panel"><div className="admin-panel-head"><div><h3><LockKeyhole size={18}/> Change admin password</h3><small>Confirm your current password before setting a new one.</small></div></div><div className="admin-form-grid"><label>Current password<input type="password" autoComplete="current-password" value={passwordDraft.current} onChange={e=>setPasswordDraft(v=>({...v,current:e.target.value}))}/></label><label>New password<input type="password" autoComplete="new-password" value={passwordDraft.next} onChange={e=>setPasswordDraft(v=>({...v,next:e.target.value}))}/></label><label>Confirm new password<input type="password" autoComplete="new-password" value={passwordDraft.confirm} onChange={e=>setPasswordDraft(v=>({...v,confirm:e.target.value}))}/></label></div><div className="admin-form-foot"><button className="admin-primary" disabled={passwordSaving||!passwordDraft.current||!passwordDraft.next||!passwordDraft.confirm} onClick={()=>void changeAdminPassword()}>{passwordSaving?"Updating…":"Update password"}</button></div><p className="admin-hint">Password change requires an email/password login and re-authentication. For Google/GitHub-only accounts, use the provider password settings.</p></section></div>}
       {section==="referrals"&&<section className="admin-panel" style={{marginBottom:18}}><div className="admin-panel-head"><div><h3><Users size={18}/> Referral Reward Settings</h3><small>Set signup and referral credits. Rewards are issued once after email confirmation.</small></div></div><div className="admin-form-grid"><label>Normal signup credits<input type="number" min="0" max="2147483647" step="1" value={referralRewardForm.signup} onChange={e=>setReferralRewardForm(v=>({...v,signup:e.target.value}))}/></label><label>Referred user's credits<input type="number" min="0" max="2147483647" step="1" value={referralRewardForm.referred} onChange={e=>setReferralRewardForm(v=>({...v,referred:e.target.value}))}/></label><label>Referrer reward credits<input type="number" min="0" max="2147483647" step="1" value={referralRewardForm.referrer} onChange={e=>setReferralRewardForm(v=>({...v,referrer:e.target.value}))}/></label></div><div className="admin-form-foot"><button className="admin-primary" disabled={referralSettingsSaving} onClick={()=>void saveReferralSettings()}>{referralSettingsSaving?"Saving…":"Save referral rewards"}</button></div><p className="admin-hint">New users without a referral link receive the normal signup amount. Users who register through a valid referral link receive the referred-user amount, and the owner of that link receives the referrer amount.</p></section>}
       {section==="analytics"&&<div className="admin-stat-grid">{Object.entries(counts).map(([key,value])=><div className="admin-stat" key={key}><div><small>{key.replaceAll("_"," ")}</small><b>{value.toLocaleString()}</b></div><span><Activity size={21}/></span></div>)}</div>}
       {section==="backup"&&<div className="admin-panel"><h3><Database size={18}/> Backup & Restore</h3><div className="admin-warning">Database backups are controlled by your Firebase project and plan. This page does not claim to create a backup from the browser.</div><ol className="admin-steps"><li>Open your Firebase console and select this project.</li><li>Use Firestore scheduled backups / Point-in-Time Recovery if enabled on your plan.</li><li>Before restoring, verify the target project and the backup timestamp.</li><li>After restore, run the app build and verify Auth, Firestore rules and collection access.</li></ol><a className="admin-primary-link" href="https://console.firebase.google.com/" target="_blank" rel="noreferrer">Open Firebase console <ArrowRight size={15}/></a></div>}
       {section==="about"&&<div className="admin-panel"><div className="admin-about-logo"><Shield size={42}/></div><h2>CyberX OSINT</h2><p>Public-source research workspace with an Android-first interface and database-protected administration.</p><div className="admin-warning">Safety scope: public technical metadata and public links only. No private-person tracking, account intrusion, password discovery, leaked personal-data search, or precise location claims.</div><a href="https://github.com/Xcyberking/CyberOsintIndia" target="_blank" rel="noreferrer">Repository <ArrowRight size={15}/></a></div>}
       {section==="settings"&&<section className="admin-panel" style={{marginBottom:18}}>
-        <div className="admin-panel-head"><div><h3><ShieldCheck size={18}/> Telegram Admin Two-Step Verification</h3><small>Send a one-time code to your Telegram bot when this admin signs in on a new device. A verified device stays unlocked until you press Logout.</small></div><span className="admin-tag">{securityEnabled?"OTP enabled":"OTP disabled"}</span></div>
+        <div className="admin-panel-head"><div><h3><ShieldCheck size={18}/> Telegram Admin Two-Step Verification</h3><small>Your bot token and Admin chat ID stay saved until you explicitly disconnect them. Verified devices stay remembered with a rolling long-lived session.</small></div><span className="admin-tag">{securityEnabled?"OTP enabled":"OTP disabled"}</span></div>
         <div className="admin-form-grid" style={{marginTop:14}}>
           <label>Telegram Bot Token<input type="password" value={securityBotToken} onChange={e=>setSecurityBotToken(e.target.value)} placeholder={securityBotConfigured?"Saved securely — enter only to replace":"Paste bot token"} autoComplete="new-password"/></label>
           <label>Admin Telegram Chat ID<input value={securityChatId} onChange={e=>setSecurityChatId(e.target.value)} placeholder={securityBotConfigured?"Saved — enter only to replace":"Your numeric Telegram chat ID"}/></label>
         </div>
         <label style={{display:"flex",alignItems:"center",gap:9,marginTop:14}}><input type="checkbox" checked={securityEnabled} onChange={e=>setSecurityEnabled(e.target.checked)}/> Enable Telegram OTP on admin login</label>
-        <div className="admin-form-foot"><div className="admin-btn-row"><button className="admin-small" disabled={testBusy||(!securityBotConfigured&&(!securityBotToken.trim()||!securityChatId.trim()))} onClick={()=>void testTelegram()}><Send size={13}/>{testBusy?"Sending…":"Send test message"}</button></div><button className="admin-primary" disabled={securitySaving} onClick={()=>void saveTelegramSecurity()}><Save size={15}/>{securitySaving?"Saving…":"Save Telegram security"}</button></div>
+        <div className="admin-form-foot"><div className="admin-btn-row"><button className="admin-small" disabled={testBusy||(!securityBotConfigured&&(!securityBotToken.trim()||!securityChatId.trim()))} onClick={()=>void testTelegram()}><Send size={13}/>{testBusy?"Sending…":"Send test message"}</button><button className="admin-small" disabled={securitySaving||!securityBotConfigured} onClick={()=>void disconnectTelegram()}>Disconnect bot</button></div><button className="admin-primary" disabled={securitySaving} onClick={()=>void saveTelegramSecurity()}><Save size={15}/>{securitySaving?"Saving…":"Save Telegram security"}</button></div>
         {securityMessage&&<div className="admin-message" style={{marginTop:12}}>{securityMessage}</div>}
-        <p className="admin-hint">The bot token is stored server-side and is never sent back to the browser. Do not share it in chat. Start the Telegram bot once before enabling OTP.</p>
+        <p className="admin-hint">The bot token and Admin chat ID are stored server-side and are never returned to the browser. They remain saved across redeploys and normal logins until you press Disconnect bot. OTP is requested when a device has not been verified or its remembered session is cleared.</p>
       </section>}
       {section==="settings"&&<section className="admin-panel" style={{marginBottom:18}}>
         <div className="admin-panel-head"><div><h3><CreditCard size={18}/> Manual UPI / QR Payments</h3><small>Razorpay is not used. Admin approval is required for every wallet deposit.</small></div><span className="admin-tag">Manual verification</span></div>
