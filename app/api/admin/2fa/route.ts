@@ -24,12 +24,9 @@ const decryptSecret=(value:unknown)=>{
   return Buffer.concat([decipher.update(Buffer.from(parts[4],"base64url")),decipher.final()]).toString("utf8");
 };
 const cookieName="cx_admin_verified";
-// Admin session lasts until the admin presses Logout. It is renewed on every panel load,
-// so it only lapses after a full year without opening the panel (browsers cap cookies near 400 days).
-const SESSION_MS=10*365*24*60*60*1000;
-// Browsers cap persistent cookies at about 400 days; renew this cookie whenever the
-// verified admin opens the panel. The server-side device record remains valid for 10 years.
-const SESSION_SECONDS=400*24*60*60;
+// A Telegram-verified admin session is an absolute one-hour session.
+const SESSION_MS=60*60*1000;
+const SESSION_SECONDS=60*60;
 const OTP_COOLDOWN_MS=30*1000;
 const readToken=(request:Request)=>request.headers.get("cookie")?.split(";").map(x=>x.trim()).find(x=>x.startsWith(cookieName+"="))?.slice(cookieName.length+1)||"";
 const identity=async(request:Request)=>{
@@ -72,14 +69,16 @@ export async function GET(request:Request){
     const {decoded}=await identity(request);
     const settingsSnap=await adminDb().collection("admin_security").doc("settings").get();
     const settings=settingsSnap.data()||{};
-    const enabled=settings.enabled===true;
-    const verified=await currentSession(request,decoded.uid);
-    const response=NextResponse.json({enabled,verified,expiresIn:verified?SESSION_SECONDS:0,botConfigured:Boolean(settings.botToken&&settings.chatId)});
-    if(verified){
-      const token=readToken(request);
-      await adminDb().collection("admin_2fa_sessions").doc(hash(token)).update({expiresAt:Date.now()+SESSION_MS}).catch(()=>{});
-      setCookie(response,token);
-    }
+    const botConfigured=Boolean(settings.botToken&&settings.chatId);
+    const enabled=botConfigured;
+    const token=readToken(request);
+    const sessionSnap=token?await adminDb().collection("admin_2fa_sessions").doc(hash(token)).get():null;
+    const sessionData=sessionSnap?.data();
+    const verified=Boolean(botConfigured&&sessionSnap?.exists&&sessionData?.uid===decoded.uid&&Number(sessionData.expiresAt)>Date.now());
+    const expiresAt=verified?Number(sessionData?.expiresAt):0;
+    const response=NextResponse.json({enabled,verified,expiresAt,expiresIn:verified?Math.max(0,Math.floor((expiresAt-Date.now())/1000)):0,botConfigured});
+    if(verified)setCookie(response,token);
+    else if(token)response.cookies.set(cookieName,"",{httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"strict",path:"/",maxAge:0});
     return response;
   }catch(e){return NextResponse.json({error:e instanceof Error?e.message:"Not authorized."},{status:403});}
 }
@@ -119,7 +118,10 @@ export async function POST(request:Request){
       const storedBotToken=encryptSecret(botToken);
       await settingsRef.set({botToken:storedBotToken,chatId,enabled:true,botUsername:String(meBody.result.username||""),botId:String(meBody.result.id),updatedAt:Date.now(),updatedBy:decoded.uid},{merge:true});
       const response=NextResponse.json({ok:true,enabled:true,connected:true,botConfigured:true,chatConfigured:true,botUsername:String(meBody.result.username||"")});
-      if(!await currentSession(request,decoded.uid)){const issued=await issueSession(decoded.uid);setCookie(response,issued.token);}
+      // Do not create a trusted admin session while configuring the OTP provider.
+      const oldToken=readToken(request);
+      if(oldToken)await db.collection("admin_2fa_sessions").doc(hash(oldToken)).delete().catch(()=>{});
+      response.cookies.set(cookieName,"",{httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"strict",path:"/",maxAge:0});
       return response;
     }
     if(body.action==="disconnect"){
@@ -130,10 +132,11 @@ export async function POST(request:Request){
       return response;
     }
     if(body.action==="start"){
-      if(settings.enabled!==true){
-        const issued=await issueSession(decoded.uid);const response=NextResponse.json({ok:true,required:false,expiresAt:issued.expiresAt});setCookie(response,issued.token);return response;
+      // First-time setup is allowed only while no Telegram bot is connected.
+      // Once configured, every new admin session must pass Telegram OTP.
+      if(!settings.botToken||!settings.chatId){
+        const issued=await issueSession(decoded.uid);const response=NextResponse.json({ok:true,required:false,setupRequired:true,expiresAt:issued.expiresAt});setCookie(response,issued.token);return response;
       }
-      if(!settings.botToken||!settings.chatId)throw new Error("Telegram 2FA is enabled but the bot token or chat ID is missing. Ask the site administrator to configure it.");
       const throttleRef=db.collection("admin_2fa_throttle").doc(decoded.uid);
       const throttle=(await throttleRef.get()).data()||{};
       const wait=OTP_COOLDOWN_MS-(Date.now()-Number(throttle.lastSentAt||0));

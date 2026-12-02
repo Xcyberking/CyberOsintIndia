@@ -107,6 +107,7 @@ export default function AdminPage() {
   const [securitySaving,setSecuritySaving]=useState(false);
   const [testBusy,setTestBusy]=useState(false);
   const [securityMessage,setSecurityMessage]=useState("");
+  const [adminSessionExpiresAt,setAdminSessionExpiresAt]=useState(0);
 
   const verify=useCallback(async()=>{
     if(!backend){setChecking(false);return;}
@@ -142,8 +143,11 @@ export default function AdminPage() {
             if(!response.ok)throw new Error(security.error||"Could not verify admin security status.");
             setSecurityEnabled(Boolean(security.enabled));
             setSecurityBotConfigured(Boolean(security.botConfigured));
-            allowed=!security.enabled||Boolean(security.verified);
-            if(security.enabled&&!security.verified){
+            setAdminSessionExpiresAt(security.verified?Number(security.expiresAt)||0:0);
+            // Existing Firebase login alone is never enough once the Telegram bot is connected.
+            // The only bypass is the initial setup state, before an OTP provider exists.
+            allowed=!security.botConfigured||Boolean(security.verified);
+            if(security.botConfigured&&!security.verified){
               setIsAdmin(false);
               setOtpPending(true);
               if(!otpStartRef.current){
@@ -160,7 +164,7 @@ export default function AdminPage() {
         if(!identityAllowed) setMessage("Signed in as "+(user.email||"an account")+", but this Auth identity is not linked to an active admin profile. Sign in with the email/password account or link its OAuth identity in Firebase.");
         else if(allowed) setMessage("");
       }
-    } else setIsAdmin(false);
+    } else {setIsAdmin(false);setAdminSessionExpiresAt(0);}
     setChecking(false);
   },[]);
   useEffect(()=>{
@@ -176,6 +180,12 @@ export default function AdminPage() {
     });
     return ()=>subscription.unsubscribe();
   },[verify]);
+  useEffect(()=>{
+    if(!isAdmin||!adminSessionExpiresAt)return;
+    const remaining=Math.max(0,adminSessionExpiresAt-Date.now());
+    const timer=window.setTimeout(()=>{void logout();},remaining);
+    return ()=>window.clearTimeout(timer);
+  },[isAdmin,adminSessionExpiresAt]);
 
   const active=sections.find(s=>s.key===section)!;
   const loadRows=useCallback(async()=>{
@@ -273,7 +283,7 @@ export default function AdminPage() {
     if(error)setMessage(error.message);
   }
   // The only place an admin is signed out on purpose.
-  async function logout(){if(backend){try{const {data:{user}}=await backend.auth.getUser();const token=await user?.getIdToken?.();await fetch("/api/admin/2fa",{method:"POST",headers:token?{Authorization:"Bearer "+token,"Content-Type":"application/json"}:{"Content-Type":"application/json"},body:JSON.stringify({action:"logout"})});}catch{}await backend.auth.signOut();}otpStartRef.current=false;setOtpPending(false);setOtpChallenge("");setOtpCode("");setAuthUser(null);setIsAdmin(false);setMessage("");}
+  async function logout(){if(backend){try{const {data:{user}}=await backend.auth.getUser();const token=await user?.getIdToken?.();await fetch("/api/admin/2fa",{method:"POST",headers:token?{Authorization:"Bearer "+token,"Content-Type":"application/json"}:{"Content-Type":"application/json"},body:JSON.stringify({action:"logout"})});}catch{}await backend.auth.signOut();}otpStartRef.current=false;setOtpPending(false);setOtpChallenge("");setOtpCode("");setAdminSessionExpiresAt(0);setAuthUser(null);setIsAdmin(false);setMessage("");}
   async function verifyTelegramOtp(){
     if(!backend||!authUser?.getIdToken||!otpChallenge)return;
     setSecuritySaving(true);setMessage("");
@@ -283,7 +293,7 @@ export default function AdminPage() {
       const body=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(body.error||"OTP verification failed.");
       otpStartRef.current=false;setOtpPending(false);setOtpChallenge("");setOtpCode("");
-      setMessage("Telegram verification successful. This device stays unlocked until you log out.");
+      setMessage("Telegram verification successful. Admin access will automatically end after one hour.");
       await verify();
     }catch(error){setMessage(error instanceof Error?error.message:"OTP verification failed.");}
     finally{setSecuritySaving(false);}
@@ -297,7 +307,8 @@ export default function AdminPage() {
       const body=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(body.error||"Could not save Telegram security settings.");
       setSecurityBotToken("");setSecurityChatId("");setSecurityBotConfigured(Boolean(body.botConfigured&&body.chatConfigured));
-      setSecurityEnabled(true);setSecurityMessage("Telegram connected successfully. OTP protection is enabled. A test message was delivered to your Admin chat.");
+      setSecurityEnabled(true);setSecurityMessage("Telegram connected successfully. OTP protection is enabled. A test message was delivered to your Admin chat. Verify the new login code to continue.");
+      setIsAdmin(false);setAdminSessionExpiresAt(0);otpStartRef.current=false;await verify();
     }catch(error){setSecurityMessage(error instanceof Error?error.message:"Could not save settings.");}
     finally{setSecuritySaving(false);}
   }
