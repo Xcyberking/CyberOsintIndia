@@ -59,3 +59,26 @@
 
 /* Support center and compact five-item Android navigation */
 @media(max-width:650px){.mobile-nav{grid-template-columns:repeat(5,minmax(0,1fr))}.mobile-nav button{font-size:9px;min-width:0}}
+
+
+/* Premium API response presentation */
+.api-result-heading{align-items:center}
+.api-result-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.api-result-actions .secondary-btn,.api-json-toolbar .secondary-btn{min-height:40px;padding:9px 13px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:11px;font-weight:800}
+.api-result-kicker{display:inline-flex;align-items:center;gap:7px}
+.api-result-kicker::before{content:"";width:7px;height:7px;border-radius:50%;background:#16b981;box-shadow:0 0 0 4px #d1fae5}
+.api-field-card{position:relative;overflow:hidden}
+.api-field-label{overflow-wrap:anywhere}
+.api-text-response{margin:0;padding:16px;border-radius:12px;background:linear-gradient(145deg,#071a36,#102d55);color:#eaf4ff;font:500 13px/1.8 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:520px;overflow:auto}
+.api-nested-value{max-height:300px;background:#f4f7fc;border:1px solid #e1eaf6}
+.api-json-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}
+.api-json-toolbar small{font-size:10px;color:#7386a2;font-weight:600}
+.api-raw-details[open]{box-shadow:0 8px 22px #102f5d0d}
+@media(max-width:650px){
+  .api-result-heading{align-items:stretch}
+  .api-result-actions{display:grid;grid-template-columns:1fr 1fr;width:100%}
+  .api-result-actions .secondary-btn{width:100%;min-height:44px}
+  .api-text-response{font-size:12px;padding:13px}
+  .api-json-toolbar{align-items:flex-start;flex-direction:column}
+  .api-json-toolbar .secondary-btn{width:100%}
+}
