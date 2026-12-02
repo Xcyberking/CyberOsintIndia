@@ -3,7 +3,7 @@ import { adminDb, verifyBearer } from "@/lib/firebase/admin";
 import { chargeTool, refundCharge } from "@/lib/firebase/wallet";
 import { getEnabledSupabaseTool } from "@/lib/supabase/rest";
 export const runtime = "nodejs";
-const VALUE_TOKENS = ["{{VALUE}}", "{{value}}", "{VALUE}", "{value}", "{QUERY}", "{query}", "{}", "%7BVALUE%7D", "%7Bvalue%7D", "%7B%7D"];
+const VALUE_TOKENS = ["{VALUE}", "{value}", "{QUERY}", "{query}", "{}", "%7BVALUE%7D", "%7Bvalue%7D", "%7B%7D"];
 function getTemplateToken(template: string) {
   const matches = VALUE_TOKENS.filter(token => template.includes(token));
   const count = matches.reduce((total, token) => total + template.split(token).length - 1, 0);
