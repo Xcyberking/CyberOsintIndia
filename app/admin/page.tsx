@@ -7,7 +7,7 @@ import {
   Activity, ArrowDownToLine, ArrowLeft, ArrowRight, Bell, BookOpen, CheckCircle2,
   ChevronRight, CircleHelp, Code2, Coins, CreditCard, Database, FileClock,
   FileText, Gauge, Globe2, LayoutDashboard, LockKeyhole, LogOut, Megaphone,
-  Palette, Plus, RefreshCw, Search, Settings, Shield, ShieldCheck, SlidersHorizontal,
+  Palette, Plus, RefreshCw, Search, Send, Settings, Shield, ShieldCheck, SlidersHorizontal,
   Sparkles, Ticket, Users, Wrench, X, Zap, Crown, Ban, Server, Link2, Github, Chrome, UserCircle, Save
 } from "lucide-react";
 import "./admin.css";
@@ -100,6 +100,7 @@ export default function AdminPage() {
   const [securityEnabled,setSecurityEnabled]=useState(false);
   const [securityBotConfigured,setSecurityBotConfigured]=useState(false);
   const [securitySaving,setSecuritySaving]=useState(false);
+  const [testBusy,setTestBusy]=useState(false);
   const [securityMessage,setSecurityMessage]=useState("");
 
   const verify=useCallback(async()=>{
@@ -293,6 +294,18 @@ export default function AdminPage() {
       setSecurityMessage(securityEnabled?"Telegram OTP security enabled. Next admin login will require OTP.":"Telegram OTP security disabled.");
     }catch(error){setSecurityMessage(error instanceof Error?error.message:"Could not save settings.");}
     finally{setSecuritySaving(false);}
+  }
+  async function testTelegram(){
+    if(!backend||!authUser?.getIdToken||testBusy)return;
+    setTestBusy(true);setSecurityMessage("");
+    try{
+      const token=await authUser.getIdToken();
+      const response=await fetch("/api/admin/2fa",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({action:"test",botToken:securityBotToken.trim(),chatId:securityChatId.trim()})});
+      const body=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(body.error||"Telegram test message failed.");
+      setSecurityMessage("Test message sent to Telegram. Check the admin chat before enabling OTP.");
+    }catch(error){setSecurityMessage(error instanceof Error?error.message:"Telegram test message failed.");}
+    finally{setTestBusy(false);}
   }
   async function saveAdminProfile(){
     if(!backend||!authUser)return;
@@ -640,7 +653,7 @@ export default function AdminPage() {
           <label>Admin Telegram Chat ID<input value={securityChatId} onChange={e=>setSecurityChatId(e.target.value)} placeholder={securityBotConfigured?"Saved — enter only to replace":"Your numeric Telegram chat ID"}/></label>
         </div>
         <label style={{display:"flex",alignItems:"center",gap:9,marginTop:14}}><input type="checkbox" checked={securityEnabled} onChange={e=>setSecurityEnabled(e.target.checked)}/> Enable Telegram OTP on admin login</label>
-        <div className="admin-form-foot"><button className="admin-primary" disabled={securitySaving} onClick={()=>void saveTelegramSecurity()}><Save size={15}/>{securitySaving?"Saving…":"Save Telegram security"}</button></div>
+        <div className="admin-form-foot"><div className="admin-btn-row"><button className="admin-small" disabled={testBusy||(!securityBotConfigured&&(!securityBotToken.trim()||!securityChatId.trim()))} onClick={()=>void testTelegram()}><Send size={13}/>{testBusy?"Sending…":"Send test message"}</button></div><button className="admin-primary" disabled={securitySaving} onClick={()=>void saveTelegramSecurity()}><Save size={15}/>{securitySaving?"Saving…":"Save Telegram security"}</button></div>
         {securityMessage&&<div className="admin-message" style={{marginTop:12}}>{securityMessage}</div>}
         <p className="admin-hint">The bot token is stored server-side and is never sent back to the browser. Do not share it in chat. Start the Telegram bot once before enabling OTP.</p>
       </section>}
