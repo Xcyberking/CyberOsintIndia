@@ -3,12 +3,27 @@ import { adminDb, verifyBearer } from "@/lib/firebase/admin";
 import { chargeTool, refundCharge } from "@/lib/firebase/wallet";
 import { getEnabledSupabaseTool } from "@/lib/supabase/rest";
 export const runtime = "nodejs";
+const VALUE_TOKENS = ["{{VALUE}}", "{{value}}", "{VALUE}", "{value}", "{QUERY}", "{query}", "{}", "%7BVALUE%7D", "%7Bvalue%7D", "%7B%7D"];
+function getTemplateToken(template: string) {
+  const matches = VALUE_TOKENS.filter(token => template.includes(token));
+  const count = matches.reduce((total, token) => total + template.split(token).length - 1, 0);
+  if (matches.length !== 1 || count !== 1) {
+    throw new Error("API URL must contain exactly one value placeholder: {} or {VALUE} (also supports {QUERY}).");
+  }
+  return matches[0];
+}
 function safeTemplate(template: string) {
-  if (!template.startsWith("https://") || (template.match(/\{\}/g) || []).length !== 1) throw new Error("Tool endpoint must be HTTPS and contain exactly one {} placeholder.");
-  const url = new URL(template.replace("{}", "query"));
+  const clean = template.trim();
+  if (!/^https:\/\//i.test(clean)) throw new Error("API URL must use HTTPS.");
+  const token = getTemplateToken(clean);
+  const url = new URL(clean.replace(token, "cyberx_query_value"));
   const host = url.hostname.toLowerCase();
   if (url.username || url.password || url.port && url.port !== "443" || host === "localhost" || host.endsWith(".local") || host === "127.0.0.1" || host === "::1" || host.startsWith("10.") || host.startsWith("192.168.") || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || host === "169.254.169.254") throw new Error("Private network endpoints are blocked.");
-  return url;
+  return { token, url };
+}
+function buildApiUrl(template: string, value: string) {
+  const { token } = safeTemplate(template);
+  return template.trim().replace(token, encodeURIComponent(value));
 }
 export async function POST(request: Request) {
   let refund: (() => Promise<unknown>) | null = null;
@@ -30,7 +45,7 @@ export async function POST(request: Request) {
     const charge = await chargeTool(db, decoded.uid, String(slug), tool);
     if (charge.chargeId) refund = () => refundCharge(db, decoded.uid, charge.chargeId);
 
-    const response = await fetch(template.replace("{}", encodeURIComponent(search)), { redirect: "error", signal: AbortSignal.timeout(15000), headers: { Accept: "application/json, text/plain;q=0.9, */*;q=0.1" } });
+    const response = await fetch(buildApiUrl(template, search), { redirect: "error", signal: AbortSignal.timeout(15000), headers: { Accept: "application/json, text/plain;q=0.9, */*;q=0.1" } });
     const raw = await response.text();
     if (raw.length > 1000000) throw new Error("API response exceeds 1 MB.");
     if (!response.ok) throw new Error("Configured API returned HTTP " + response.status);
