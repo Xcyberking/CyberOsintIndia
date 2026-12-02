@@ -426,7 +426,7 @@ export default function AdminPage() {
       const currentConfig=(current?.config&&typeof current.config==="object"?current.config:{}) as Record<string,unknown>;
       const config:Record<string,unknown>={...currentConfig,icon:form.icon||"Wrench"};
       if(apiUrl){
-        const tokens=["{{VALUE}}","{{value}}","{VALUE}","{value}","{QUERY}","{query}","{}","%7BVALUE%7D","%7Bvalue%7D","%7B%7D"];
+        const tokens=["{VALUE}","{value}","{QUERY}","{query}","{}","%7BVALUE%7D","%7Bvalue%7D","%7B%7D"];
         const matches=tokens.filter(token=>apiUrl.includes(token));
         const tokenCount=matches.reduce((total,token)=>total+apiUrl.split(token).length-1,0);
         if(!/^https:\/\//i.test(apiUrl) || matches.length!==1 || tokenCount!==1){setMessage("API URL must use HTTPS and contain exactly one value placeholder: {} or {VALUE} (also {QUERY}).");setSaving(false);return;}
