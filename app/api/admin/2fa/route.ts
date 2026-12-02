@@ -77,7 +77,7 @@ export async function POST(request:Request){
       const chatId=String(body.chatId||"").trim()||String(settings.chatId||"");
       if(!botToken||!chatId)throw new Error("Add the bot token and chat ID first.");
       const name=String(profile.display_name||decoded.email||"Admin").slice(0,80);
-      const sent=await sendTelegram(botToken,chatId,"CyberX OSINT test message\\nWebsite: "+siteName+"\\nAdmin: "+name+"\\nYour Telegram bot is connected. Admin login codes will arrive in this chat.");
+      const sent=await sendTelegram(botToken,chatId,"CyberX OSINT test message\nWebsite: "+siteName+"\nAdmin: "+name+"\nYour Telegram bot is connected. Admin login codes will arrive in this chat.");
       if(!sent.ok)throw new Error("Telegram could not deliver the test"+(sent.description?" ("+sent.description+")":"")+". Check the bot token and chat ID, and press Start on your bot.");
       return NextResponse.json({ok:true});
     }
@@ -107,7 +107,7 @@ export async function POST(request:Request){
       const challengeId=randomBytes(20).toString("hex");
       await db.collection("admin_2fa_challenges").doc(challengeId).set({uid:decoded.uid,otpHash:hash(otp),attempts:0,expiresAt:Date.now()+5*60*1000,createdAt:Date.now()});
       const name=String(profile.display_name||decoded.name||decoded.email||"Admin").slice(0,80);
-      const message="CyberX OSINT Admin Login\\nWebsite: "+siteName+"\\nAdmin: "+name+"\\nIP: "+maskedIp(request)+"\\nOTP: "+otp+"\\nValid for 5 minutes. Never share this code.";
+      const message="CyberX OSINT Admin Login\nWebsite: "+siteName+"\nAdmin: "+name+"\nIP: "+maskedIp(request)+"\nOTP: "+otp+"\nValid for 5 minutes. Never share this code.";
       const sent=await sendTelegram(String(settings.botToken),String(settings.chatId),message);
       if(!sent.ok){await db.collection("admin_2fa_challenges").doc(challengeId).delete();throw new Error("Telegram OTP could not be delivered. Check bot token, chat ID and ensure the bot has been started.");}
       const previous=String(throttle.challengeId||"");
