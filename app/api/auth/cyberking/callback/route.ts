@@ -28,8 +28,8 @@ async function verifyIdToken(token: string, issuer: URL, clientId: string, nonce
   const publicKey = createPublicKey({ key: jwk as never, format: "jwk" });
   if (!verifySignature("RSA-SHA256", Buffer.from(parts[0] + "." + parts[1]), publicKey, Buffer.from(parts[2], "base64url"))) throw new Error("Cyber King ID token signature is invalid.");
   const now = Math.floor(Date.now() / 1000), aud = claims.aud;
-  if (claims.iss !== issuer.origin || !(aud === clientId || (Array.isArray(aud) && aud.includes(clientId)))) throw new Error("ID token issuer or audience did not match.");
-  if (typeof claims.exp !== "number" || claims.exp <= now || typeof claims.iat !== "number" || claims.iat > now + 60) throw new Error("Cyber King ID token has expired or has an invalid issue time.");
+  if (claims.iss !== issuer.origin || !(aud === clientId || (Array.isArray(aud) && aud.includes(clientId))) || (Array.isArray(aud) && aud.length > 1 && claims.azp !== clientId)) throw new Error("ID token issuer, audience, or authorized party did not match.");
+  if (typeof claims.exp !== "number" || claims.exp <= now || typeof claims.iat !== "number" || claims.iat > now + 60 || (typeof claims.nbf === "number" && claims.nbf > now + 60)) throw new Error("Cyber King ID token has expired or has an invalid issue time.");
   if (claims.nonce !== nonce) throw new Error("OIDC nonce validation failed.");
   if (typeof claims.sub !== "string" || !claims.sub || claims.email_verified !== true || typeof claims.email !== "string" || !claims.email.includes("@")) throw new Error("Cyber King did not return a verified email address.");
   return claims;
