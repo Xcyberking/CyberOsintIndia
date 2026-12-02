@@ -110,7 +110,8 @@ export async function POST(request:Request){
       if(enabled&&!(botToken||settings.botToken)&&!(chatId||settings.chatId))throw new Error("Add the Telegram bot token and Admin chat ID before enabling 2FA.");
       if(enabled&&!(botToken||settings.botToken))throw new Error("Telegram bot token is required.");
       if(enabled&&!(chatId||settings.chatId))throw new Error("Admin Telegram chat ID is required.");
-      await settingsRef.set({botToken:botToken?encryptSecret(botToken):(settings.botToken||""),chatId:chatId||settings.chatId||"",enabled,updatedAt:Date.now(),updatedBy:decoded.uid},{merge:true});
+      const storedBotToken=botToken?encryptSecret(botToken):(settings.botToken?(String(settings.botToken).startsWith("enc:v1:")?settings.botToken:encryptSecret(String(settings.botToken))):"");
+      await settingsRef.set({botToken:storedBotToken,chatId:chatId||settings.chatId||"",enabled,updatedAt:Date.now(),updatedBy:decoded.uid},{merge:true});
       const response=NextResponse.json({ok:true,enabled,botConfigured:Boolean(botToken||settings.botToken),chatConfigured:Boolean(chatId||settings.chatId)});
       if(enabled&&!await currentSession(request,decoded.uid)){const issued=await issueSession(decoded.uid);setCookie(response,issued.token);}
       return response;
