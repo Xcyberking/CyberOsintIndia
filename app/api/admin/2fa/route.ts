@@ -1,14 +1,35 @@
 import { NextResponse } from "next/server";
-import { createHash, randomInt, randomBytes } from "node:crypto";
+import { createHash, randomInt, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { adminDb, adminAuth, verifyBearer } from "@/lib/firebase/admin";
 
 export const runtime = "nodejs";
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
+const secretKey=()=>{
+  const raw=process.env.ADMIN_SECRETS_ENCRYPTION_KEY||process.env.FIREBASE_SERVICE_ACCOUNT_JSON||"";
+  if(!raw)throw new Error("Configure ADMIN_SECRETS_ENCRYPTION_KEY or FIREBASE_SERVICE_ACCOUNT_JSON to protect the Telegram bot token.");
+  let material=raw;
+  try{material=String(JSON.parse(raw).private_key||raw);}catch{}
+  return createHash("sha256").update(material).digest();
+};
+const encryptSecret=(value:string)=>{
+  const iv=randomBytes(12);const cipher=createCipheriv("aes-256-gcm",secretKey(),iv);
+  const encrypted=Buffer.concat([cipher.update(value,"utf8"),cipher.final()]);
+  return "enc:v1:"+iv.toString("base64url")+":"+cipher.getAuthTag().toString("base64url")+":"+encrypted.toString("base64url");
+};
+const decryptSecret=(value:unknown)=>{
+  const stored=String(value||"");if(!stored.startsWith("enc:v1:"))return stored;
+  const parts=stored.split(":");if(parts.length!==5)throw new Error("Saved Telegram token has an invalid encrypted format.");
+  const decipher=createDecipheriv("aes-256-gcm",secretKey(),Buffer.from(parts[2],"base64url"));
+  decipher.setAuthTag(Buffer.from(parts[3],"base64url"));
+  return Buffer.concat([decipher.update(Buffer.from(parts[4],"base64url")),decipher.final()]).toString("utf8");
+};
 const cookieName="cx_admin_verified";
 // Admin session lasts until the admin presses Logout. It is renewed on every panel load,
 // so it only lapses after a full year without opening the panel (browsers cap cookies near 400 days).
-const SESSION_MS=365*24*60*60*1000;
-const SESSION_SECONDS=Math.floor(SESSION_MS/1000);
+const SESSION_MS=10*365*24*60*60*1000;
+// Browsers cap persistent cookies at about 400 days; renew this cookie whenever the
+// verified admin opens the panel. The server-side device record remains valid for 10 years.
+const SESSION_SECONDS=400*24*60*60;
 const OTP_COOLDOWN_MS=30*1000;
 const readToken=(request:Request)=>request.headers.get("cookie")?.split(";").map(x=>x.trim()).find(x=>x.startsWith(cookieName+"="))?.slice(cookieName.length+1)||"";
 const identity=async(request:Request)=>{
@@ -73,7 +94,7 @@ export async function POST(request:Request){
     const siteName=process.env.NEXT_PUBLIC_SITE_NAME||"CyberX OSINT";
     if(body.action==="test"){
       if(settings.enabled===true&&!await currentSession(request,decoded.uid))throw new Error("Unlock the admin panel with a Telegram OTP first.");
-      const botToken=String(body.botToken||"").trim()||String(settings.botToken||"");
+      const botToken=String(body.botToken||"").trim()||decryptSecret(settings.botToken);
       const chatId=String(body.chatId||"").trim()||String(settings.chatId||"");
       if(!botToken||!chatId)throw new Error("Add the bot token and chat ID first.");
       const name=String(profile.display_name||decoded.email||"Admin").slice(0,80);
@@ -89,9 +110,17 @@ export async function POST(request:Request){
       if(enabled&&!(botToken||settings.botToken)&&!(chatId||settings.chatId))throw new Error("Add the Telegram bot token and Admin chat ID before enabling 2FA.");
       if(enabled&&!(botToken||settings.botToken))throw new Error("Telegram bot token is required.");
       if(enabled&&!(chatId||settings.chatId))throw new Error("Admin Telegram chat ID is required.");
-      await settingsRef.set({botToken:botToken||settings.botToken||"",chatId:chatId||settings.chatId||"",enabled,updatedAt:Date.now(),updatedBy:decoded.uid},{merge:true});
+      const storedBotToken=botToken?encryptSecret(botToken):(settings.botToken?(String(settings.botToken).startsWith("enc:v1:")?settings.botToken:encryptSecret(String(settings.botToken))):"");
+      await settingsRef.set({botToken:storedBotToken,chatId:chatId||settings.chatId||"",enabled,updatedAt:Date.now(),updatedBy:decoded.uid},{merge:true});
       const response=NextResponse.json({ok:true,enabled,botConfigured:Boolean(botToken||settings.botToken),chatConfigured:Boolean(chatId||settings.chatId)});
       if(enabled&&!await currentSession(request,decoded.uid)){const issued=await issueSession(decoded.uid);setCookie(response,issued.token);}
+      return response;
+    }
+    if(body.action==="disconnect"){
+      if(settings.enabled===true&&!await currentSession(request,decoded.uid))throw new Error("Verify the current Telegram OTP before disconnecting the bot.");
+      await settingsRef.set({botToken:"",chatId:"",enabled:false,updatedAt:Date.now(),updatedBy:decoded.uid},{merge:true});
+      const response=NextResponse.json({ok:true,enabled:false,botConfigured:false,chatConfigured:false});
+      const token=readToken(request);if(token)setCookie(response,token);
       return response;
     }
     if(body.action==="start"){
@@ -108,7 +137,7 @@ export async function POST(request:Request){
       await db.collection("admin_2fa_challenges").doc(challengeId).set({uid:decoded.uid,otpHash:hash(otp),attempts:0,expiresAt:Date.now()+5*60*1000,createdAt:Date.now()});
       const name=String(profile.display_name||decoded.name||decoded.email||"Admin").slice(0,80);
       const message="CyberX OSINT Admin Login\nWebsite: "+siteName+"\nAdmin: "+name+"\nIP: "+maskedIp(request)+"\nOTP: "+otp+"\nValid for 5 minutes. Never share this code.";
-      const sent=await sendTelegram(String(settings.botToken),String(settings.chatId),message);
+      const sent=await sendTelegram(decryptSecret(settings.botToken),String(settings.chatId),message);
       if(!sent.ok){await db.collection("admin_2fa_challenges").doc(challengeId).delete();throw new Error("Telegram OTP could not be delivered. Check bot token, chat ID and ensure the bot has been started.");}
       const previous=String(throttle.challengeId||"");
       if(previous)await db.collection("admin_2fa_challenges").doc(previous).delete().catch(()=>{});
