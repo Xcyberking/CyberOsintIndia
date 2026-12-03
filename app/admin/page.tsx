@@ -80,6 +80,10 @@ export default function AdminPage() {
   const [paymentQrDraft,setPaymentQrDraft]=useState("");
   const [paymentInstructionsDraft,setPaymentInstructionsDraft]=useState("");
   const [paymentUpiIdDraft,setPaymentUpiIdDraft]=useState("");
+  const [walletBonusEnabled,setWalletBonusEnabled]=useState(false);
+  const [walletBonusMinimum,setWalletBonusMinimum]=useState("100");
+  const [walletBonusPercent,setWalletBonusPercent]=useState("10");
+  const [walletBonusLoading,setWalletBonusLoading]=useState(false);
   const [ticketReplies,setTicketReplies]=useState<Record<string,string>>({});
   const [bulkCreditDelta,setBulkCreditDelta]=useState("5");
   const [bulkCreditReason,setBulkCreditReason]=useState("Administrator bulk wallet grant");
@@ -597,6 +601,32 @@ export default function AdminPage() {
   }
 
 
+  async function loadWalletDepositBonus(){
+    if(!backend||!isAdmin)return;
+    setWalletBonusLoading(true);
+    const {data,error}=await backend.rpc("admin_get_wallet_deposit_bonus",{});
+    if(error)setGatewayMessage("Could not load deposit offer: "+error.message);
+    else{
+      const config=(data||{}) as {enabled?:boolean;minimum_inr?:number;percent?:number};
+      setWalletBonusEnabled(config.enabled===true);
+      setWalletBonusMinimum(String(config.minimum_inr??100));
+      setWalletBonusPercent(String(config.percent??10));
+    }
+    setWalletBonusLoading(false);
+  }
+  async function saveWalletDepositBonus(){
+    if(!backend||walletBonusLoading)return;
+    const minimum=Number(walletBonusMinimum),percent=Number(walletBonusPercent);
+    if(!Number.isFinite(minimum)||minimum<10||minimum>50000||!Number.isFinite(percent)||percent<0||percent>100||Math.round(percent*100)!==percent*100){
+      setGatewayMessage("Minimum deposit ₹10–₹50,000 aur bonus 0–100% (2 decimal tak) hona chahiye.");return;
+    }
+    setWalletBonusLoading(true);setGatewayMessage("");
+    const {data,error}=await backend.rpc("admin_set_wallet_deposit_bonus",{p_enabled:walletBonusEnabled,p_minimum_inr:minimum,p_percent:percent});
+    if(error)setGatewayMessage("Offer save nahi hua: "+error.message);
+    else setGatewayMessage(walletBonusEnabled?"Deposit bonus offer saved. Eligible wallet deposits will receive the configured extra wallet credit after admin approval.":"Deposit bonus offer disabled.");
+    setWalletBonusLoading(false);
+  }
+
   async function saveManualPaymentSettings(){
     if(!backend||paymentSettingsSaving)return;
     setPaymentSettingsSaving(true);
@@ -636,6 +666,7 @@ export default function AdminPage() {
     }
   }
 
+  useEffect(()=>{if(section==="payments"&&isAdmin)void loadWalletDepositBonus();},[section,isAdmin]);
   const filtered=useMemo(()=>rows.filter(row=>JSON.stringify(row).toLowerCase().includes(search.toLowerCase())),[rows,search]);
   useEffect(()=>{
     if(section!=="settings")return;
@@ -748,6 +779,16 @@ export default function AdminPage() {
       {section==="credits"&&<section className="admin-panel" style={{marginBottom:18}}><div className="admin-panel-head"><div><h3><Coins size={18}/> Bulk wallet manager</h3><small>Add or deduct a rupee amount for all users in one audited operation. Each user gets a wallet ledger entry.</small></div></div><div className="admin-form-grid"><input type="number" step="0.01" value={bulkCreditDelta} onChange={e=>setBulkCreditDelta(e.target.value)} placeholder="₹ to add / deduct"/><input value={bulkCreditReason} onChange={e=>setBulkCreditReason(e.target.value)} placeholder="Reason shown in wallet history"/></div><div className="admin-form-foot"><button className="admin-primary" disabled={bulkCreditBusy} onClick={()=>void bulkGrantCredits()}>{bulkCreditBusy?"Applying…":"Apply to all users"}</button></div></section>}
       {active.table&&<section className="admin-panel admin-data-panel"><div className="admin-panel-head"><div><h3>{active.label}</h3><small>{rows.length} records loaded · maximum 100 shown</small></div><div className="admin-data-actions"><div className="admin-search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search records…"/></div><button onClick={()=>void loadRows()}><RefreshCw size={16}/></button></div></div>
         {addable&&<div className="admin-add-form"><h4><Plus size={16}/> {editingToolId?"Edit tool":"Add "+(section==="tools"?"tool":section==="plans"?"plan":section==="announcements"?"announcement":section==="api"?"integration":section==="developer"?"resource":"setting")}</h4><div className="admin-form-grid"><input placeholder={section==="settings"||section==="appearance"?"Setting key":"Name / title"} value={form.name||""} onChange={e=>setForm(v=>({...v,name:e.target.value}))}/>{section==="tools"&&<><input placeholder="Tool icon (e.g. Globe, Search, MapPin)" value={form.icon||"Wrench"} onChange={e=>setForm(v=>({...v,icon:e.target.value}))}/><select value={form.handler||"custom"} onChange={e=>setForm(v=>({...v,handler:e.target.value}))}><option value="custom">Custom HTTPS API</option><option value="ip">Built-in IP lookup</option><option value="domain">Built-in domain lookup</option><option value="dns">Built-in DNS lookup</option><option value="email">Built-in email validation</option><option value="url">Built-in URL analysis</option><option value="username">Built-in username links</option><option value="social">Built-in social links</option><option value="breach">Built-in account self-check</option><option value="image">Built-in reverse image links</option></select><input placeholder="API URL (use {} or {VALUE}; required for custom API)" value={form.url||""} onChange={e=>setForm(v=>({...v,url:e.target.value}))}/><input placeholder="Category" value={form.category||""} onChange={e=>setForm(v=>({...v,category:e.target.value}))}/><input placeholder="Input label" value={form.input_label||"Enter query"} onChange={e=>setForm(v=>({...v,input_label:e.target.value}))}/><input type="number" min="0" max="100000" step="0.01" placeholder="INR charged per query (e.g. 1.50)" value={form.price_inr??"0"} onChange={e=>setForm(v=>({...v,price_inr:e.target.value}))}/></>}{section==="plans"&&<input placeholder="Price (INR)" value={form.price||""} onChange={e=>setForm(v=>({...v,price:e.target.value}))}/>}{section==="plans"&&<><input placeholder="Wallet bonus (₹)" value={form.credits||""} onChange={e=>setForm(v=>({...v,credits:e.target.value}))}/><input placeholder="Duration days" value={form.duration||"30"} onChange={e=>setForm(v=>({...v,duration:e.target.value}))}/></>}{(section==="api"||section==="developer")&&<input placeholder="Public URL" value={form.url||""} onChange={e=>setForm(v=>({...v,url:e.target.value}))}/>}{section==="developer"&&<input placeholder="Resource type" value={form.type||"documentation"} onChange={e=>setForm(v=>({...v,type:e.target.value}))}/>}{section==="settings"||section==="appearance"?<textarea placeholder='JSON value, e.g. {"theme":"blue"}' value={form.value||""} onChange={e=>setForm(v=>({...v,value:e.target.value}))}/>:<textarea placeholder="Description / body" value={form.description||""} onChange={e=>setForm(v=>({...v,description:e.target.value}))}/>}</div><div className="admin-form-foot"><label><input type="checkbox" checked={form.enabled===undefined&&section==="tools" ? true : form.enabled==="true"} onChange={e=>setForm(v=>({...v,enabled:e.target.checked?"true":"false"}))}/>{section==="announcements"?"Publish now":section==="api"?"Enable integration":section==="tools"?"Enable tool":"Enabled"}</label><button className="admin-primary" disabled={saving||!form.name?.trim()} onClick={saveRecord}>{saving?"Saving…":editingToolId?"Update tool":"Save"}</button>{editingToolId&&<button className="admin-small" onClick={()=>{setEditingToolId("");setForm({});}}>Cancel edit</button>}</div></div>}
+        {section==="payments"&&<section className="admin-panel" style={{marginBottom:16}}>
+          <div className="admin-panel-head"><div><h3><Sparkles size={18}/> Wallet Deposit Bonus Offer</h3><small>Set a minimum wallet deposit and the extra percentage users receive after you approve a verified payment.</small></div><span className="admin-tag">{walletBonusEnabled?"Offer active":"Offer off"}</span></div>
+          <div className="admin-form-grid">
+            <label style={{display:"grid",gap:6}}>Minimum deposit amount (₹)<input type="number" min="10" max="50000" step="0.01" value={walletBonusMinimum} onChange={e=>setWalletBonusMinimum(e.target.value)} placeholder="100"/></label>
+            <label style={{display:"grid",gap:6}}>Bonus percentage (%)<input type="number" min="0" max="100" step="0.01" value={walletBonusPercent} onChange={e=>setWalletBonusPercent(e.target.value)} placeholder="10"/></label>
+          </div>
+          <label style={{display:"flex",alignItems:"center",gap:10,marginTop:14}}><input type="checkbox" checked={walletBonusEnabled} onChange={e=>setWalletBonusEnabled(e.target.checked)}/> Enable deposit bonus offer</label>
+          <div className="admin-message" style={{marginTop:12}}>Example: ₹100 deposit with {walletBonusPercent||"0"}% offer = extra ₹{(Math.max(0,Number(walletBonusMinimum)||0)*Math.max(0,Number(walletBonusPercent)||0)/100).toFixed(2)} wallet bonus, when deposit meets the minimum. Bonus is promotional wallet credit, not a cash payout.</div>
+          <div className="admin-form-foot"><button className="admin-primary" disabled={walletBonusLoading} onClick={()=>void saveWalletDepositBonus()}>{walletBonusLoading?"Saving…":"Save deposit offer"}</button></div>
+        </section>}
         {renderRows()}
         {selectedUser&&<div className="admin-user-modal-backdrop" onClick={()=>setSelectedUser(null)}><section className="admin-user-modal" onClick={e=>e.stopPropagation()}>
           <div className="admin-user-modal-head"><div className="admin-user-modal-title">{Boolean(selectedUser.avatar_url)&&String(selectedUser.avatar_url).startsWith("http")&&<img src={String(selectedUser.avatar_url)} alt="User profile"/>}<div><h2>{valueText(selectedUser.display_name||selectedUser.username||"User details")}</h2><small>{valueText(selectedUser.email)} · @{valueText(selectedUser.username)}</small></div></div><button className="admin-small" onClick={()=>setSelectedUser(null)}>Close</button></div>
