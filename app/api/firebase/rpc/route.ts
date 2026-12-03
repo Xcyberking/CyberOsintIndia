@@ -4,7 +4,7 @@ import { chargeTool, walletStatus, r2 } from "@/lib/firebase/wallet";
 
 export const runtime = "nodejs";
 const json = (data: unknown, status = 200) => NextResponse.json(data, { status });
-const USER_OPS = ["consume_tool_wallet", "check_tool_wallet", "create_wallet_deposit_request", "redeem_code"];
+const USER_OPS = ["consume_tool_wallet", "check_tool_wallet", "create_wallet_deposit_request", "redeem_code", "get_wallet_deposit_bonus"];
 
 // NOTE: all former "credit" amounts are now wallet rupees (INR): redeem codes, plan bonuses, admin adjustments.
 export async function POST(request: Request) {
@@ -13,6 +13,27 @@ export async function POST(request: Request) {
     const decoded = USER_OPS.includes(name) ? await verifyBearer(request) : await requireAdmin(request);
     const db = adminDb();
     const uid = decoded.uid;
+
+    if (name === "get_wallet_deposit_bonus" || name === "admin_get_wallet_deposit_bonus") {
+      const snap = await db.collection("admin_settings").doc("wallet_deposit_bonus").get();
+      const saved = snap.data() || {};
+      return json({ data: {
+        enabled: saved.enabled === true,
+        minimum_inr: Number.isFinite(Number(saved.minimum_inr)) ? Number(saved.minimum_inr) : 100,
+        percent: Number.isFinite(Number(saved.percent)) ? Number(saved.percent) : 10
+      }});
+    }
+    if (name === "admin_set_wallet_deposit_bonus") {
+      const enabled = args.p_enabled === true;
+      const minimum = r2(Number(args.p_minimum_inr));
+      const percent = Number(args.p_percent);
+      if (!Number.isFinite(minimum) || minimum < 10 || minimum > 50000) return json({ error: "Minimum deposit must be between ₹10 and ₹50,000." }, 400);
+      if (!Number.isFinite(percent) || percent < 0 || percent > 100 || Math.round(percent * 100) !== percent * 100) return json({ error: "Bonus percentage must be from 0% to 100%, with up to 2 decimal places." }, 400);
+      await db.collection("admin_settings").doc("wallet_deposit_bonus").set({
+        enabled, minimum_inr: minimum, percent, updated_by: uid, updated_at: new Date().toISOString()
+      }, { merge: true });
+      return json({ data: { enabled, minimum_inr: minimum, percent } });
+    }
 
     if (name === "admin_create_redeem_code") {
       const code = String(args.p_code || "").trim().toUpperCase();
@@ -110,10 +131,27 @@ export async function POST(request: Request) {
         const userSnap = await tx.get(userRef);
         if (!userSnap.exists || userSnap.data()?.status !== "active") throw new Error("Payment owner account is not active.");
         if (payment.payment_type === "wallet") {
-          const balance = r2(Number(userSnap.data()?.wallet_balance || 0) + Number(payment.amount_inr || 0));
+          const depositAmount = r2(Number(payment.amount_inr || 0));
+          if (!Number.isFinite(depositAmount) || depositAmount <= 0) throw new Error("Deposit amount is invalid.");
+          const promoRef = db.collection("admin_settings").doc("wallet_deposit_bonus");
+          const promoSnap = await tx.get(promoRef);
+          const promo = promoSnap.data() || {};
+          const promoEnabled = promo.enabled === true;
+          const promoMinimum = Number(promo.minimum_inr || 100);
+          const promoPercent = Number(promo.percent || 0);
+          const bonus = promoEnabled && depositAmount >= promoMinimum ? r2(depositAmount * promoPercent / 100) : 0;
+          const before = r2(Number(userSnap.data()?.wallet_balance || 0));
+          const afterDeposit = r2(before + depositAmount);
+          const balance = r2(afterDeposit + bonus);
+          if (!Number.isFinite(balance) || balance < 0 || balance > 100000000) throw new Error("Wallet balance limit reached.");
           tx.update(userRef, { wallet_balance: balance, updated_at: now });
           const ledger = db.collection("wallet_transactions").doc();
-          tx.set(ledger, { id: ledger.id, user_id: payment.user_id, amount_inr: Number(payment.amount_inr || 0), balance_after: balance, transaction_type: "deposit", description: "Manual wallet deposit approved", created_at: now, payment_id: paymentId });
+          tx.set(ledger, { id: ledger.id, user_id: payment.user_id, amount_inr: depositAmount, balance_after: afterDeposit, transaction_type: "deposit", description: "Manual wallet deposit approved", created_at: now, payment_id: paymentId });
+          if (bonus > 0) {
+            const bonusLedger = db.collection("wallet_transactions").doc();
+            tx.set(bonusLedger, { id: bonusLedger.id, user_id: payment.user_id, amount_inr: bonus, balance_after: balance, transaction_type: "bonus", description: "Wallet deposit offer (" + promoPercent + "%)", created_at: now, payment_id: paymentId });
+          }
+          tx.update(paymentRef, { bonus_inr: bonus, credited_total_inr: balance - before, promo_percent: bonus > 0 ? promoPercent : 0, promo_minimum_inr: bonus > 0 ? promoMinimum : null });
         } else if (payment.plan_id) {
           const planSnap = await tx.get(db.collection("premium_plans").doc(String(payment.plan_id)));
           if (!planSnap.exists) throw new Error("Selected plan no longer exists.");
