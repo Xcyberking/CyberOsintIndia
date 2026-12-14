@@ -478,7 +478,7 @@ export default function HomePage() {
   async function generateWalletPayment(){
     if(!backend){setStoreMessage("Payment service is unavailable.");return;}
     const amount=Number(depositAmount);
-    if(!Number.isFinite(amount)||amount<10||amount>50000||Math.abs(Math.round(amount*100)-amount*100)>0.000001){setStoreMessage("Enter an amount from ₹10 to ₹50,000 (up to 2 decimal places).");return;}
+    if(!Number.isFinite(amount)||amount<1||amount>50000||Math.abs(Math.round(amount*100)-amount*100)>0.000001){setStoreMessage("Enter an amount from ₹1 to ₹50,000 (up to 2 decimal places).");return;}
     setSavingPayment(true);setStoreMessage("");
     try{
       const {data:{user}}=await backend.auth.getUser();
@@ -749,7 +749,7 @@ export default function HomePage() {
         <div style={{padding:16,border:"1px solid #dce8f8",borderRadius:14,background:"#f7faff"}}>
           <h3 style={{marginTop:0}}>Add money to wallet</h3>
           <p className="notice" style={{color:"#647794"}}>Generate a QR for the exact amount. After paying, submit the UTR; the server checks the gateway response and credits the wallet only after a successful exact-amount match.</p>
-          <label className="field-label">Deposit amount (₹10–₹50,000)</label><input className="field" type="number" min="10" max="50000" step="0.01" value={depositAmount} onChange={e=>setDepositAmount(e.target.value)} placeholder="Enter amount in INR" disabled={Boolean(paymentIntent)}/>
+          <label className="field-label">Deposit amount (₹1–₹50,000)</label><input className="field" type="number" min="1" max="50000" step="0.01" value={depositAmount} onChange={e=>setDepositAmount(e.target.value)} placeholder="Enter amount in INR" disabled={Boolean(paymentIntent)}/>
           {!paymentIntent&&<button className="primary-btn" style={{marginTop:14}} disabled={savingPayment} onClick={()=>void generateWalletPayment()}>{savingPayment?"Creating order…":"Generate UPI QR"}</button>}
           {paymentIntent&&<><label className="field-label">UPI UTR / Transaction ID *</label><input className="field" value={paymentReference} onChange={e=>setPaymentReference(e.target.value)} placeholder="Enter UTR from your payment app" maxLength={80}/><button className="primary-btn" style={{marginTop:14}} disabled={savingPayment||!paymentReference.trim()} onClick={()=>void verifyWalletPayment()}>{savingPayment?"Verifying payment…":"Verify payment & credit wallet"}</button><button className="secondary-btn" style={{marginTop:10}} disabled={savingPayment} onClick={()=>{setPaymentIntent(null);setPaymentReference("");setStoreMessage("Payment order cancelled. No wallet credit was made.");}}>Cancel payment order</button></>}
         </div>
