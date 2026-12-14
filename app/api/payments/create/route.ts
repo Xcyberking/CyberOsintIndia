@@ -29,11 +29,18 @@ export async function POST(request: Request) {
 
     const pending = await db.collection("payment_records")
       .where("user_id", "==", user.uid)
+      .where("provider", "==", "famgetway")
       .where("status", "==", "pending")
       .where("payment_type", "==", "wallet")
-      .limit(1).get();
-    if (!pending.empty) {
-      return json({ error: "You already have a pending wallet payment. Verify it first or wait for review." }, 409);
+      .limit(10).get();
+    const nowMs = Date.now();
+    for (const oldOrder of pending.docs) {
+      const created = Date.parse(String(oldOrder.data().created_at || ""));
+      if (Number.isFinite(created) && nowMs - created > 15 * 60 * 1000) {
+        await oldOrder.ref.update({ status: "expired", admin_note: "Payment order expired after 15 minutes." });
+      } else {
+        return json({ error: "You already have an active payment order. Verify or cancel it first." }, 409);
+      }
     }
 
     const ref = db.collection("payment_records").doc();
