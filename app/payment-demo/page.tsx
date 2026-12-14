@@ -71,7 +71,7 @@ export default function PaymentDemoPage() {
         <h2 style={{fontSize:18,margin:"0 0 8px"}}>3. Enter a test UTR</h2>
         <label htmlFor="demo-utr" style={{display:"block",fontWeight:700,fontSize:13,margin:"14px 0 7px"}}>Demo UTR / transaction reference</label>
         <input id="demo-utr" value={utr} onChange={e=>{setUtr(e.target.value);setStatus("idle");setMessage("");}} placeholder="Enter demo UTR" maxLength={80} style={{width:"100%",padding:14,border:"1px solid #cbdcf2",borderRadius:12,fontSize:15,boxSizing:"border-box",color:"#10234a"}}/>
-        <button onClick={verifyDemoUtr} disabled={status==="checking"} style={{width:"100%",padding:14,marginTop:12,border:0,borderRadius:12,background:"#0757e9",color:"#fff",fontWeight:800,fontSize:14,cursor:"pointer",opacity:status==="checking"?.65:1}}>{status==="checking"?"Checking…":"Verify demo UTR"}</button>
+        <button onClick={verifyDemoUtr} disabled={status==="checking"} style={{width:"100%",padding:14,marginTop:12,border:0,borderRadius:12,background:"#0757e9",color:"#fff",fontWeight:800,fontSize:14,cursor:"pointer",opacity:status==="checking" ? 0.65 : 1}}>{status==="checking"?"Checking…":"Verify demo UTR"}</button>
         {message&&<div role="status" style={{display:"flex",alignItems:"flex-start",gap:9,marginTop:14,padding:13,borderRadius:12,background:status==="success"?"#ecfdf3":status==="failed"?"#fff1f2":"#eff6ff",color:status==="success"?"#166534":status==="failed"?"#b42318":"#0757e9",lineHeight:1.5}}>
           {status==="success"?<CheckCircle2 size={19}/>:status==="failed"?<XCircle size={19}/>:<Clock3 size={19}/>}<span>{message}</span>
         </div>}
