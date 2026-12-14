@@ -64,6 +64,7 @@ export async function POST(request: Request) {
     const utrRef = db.collection("verified_upi_utrs").doc(utrKey);
     const profileRef = db.collection("profiles").doc(user.uid);
     let balance = 0;
+    let bonusAdded = 0;
     let credited = false;
 
     await db.runTransaction(async tx => {
@@ -86,6 +87,7 @@ export async function POST(request: Request) {
       const minimum = Number(promo.minimum_inr || 100);
       const percent = Number(promo.percent || 0);
       const bonus = promo.enabled === true && expected >= minimum ? round2(expected * percent / 100) : 0;
+      bonusAdded = bonus;
       balance = round2(before + expected + bonus);
       if (!Number.isFinite(balance) || balance < 0 || balance > 100000000) throw new Error("Wallet balance limit reached.");
 
@@ -139,7 +141,7 @@ export async function POST(request: Request) {
       credited = true;
     });
 
-    return json({ success: true, credited, amount: received, bonus: round2(balance - Number(payment.amount_inr) - Number((await profileRef.get()).data()?.wallet_balance || 0) + Number((await profileRef.get()).data()?.wallet_balance || 0)), balance, utr, transactionId: String(match.txn_id || "") });
+    return json({ success: true, credited, amount: received, bonus: bonusAdded, balance, utr, transactionId: String(match.txn_id || "") });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Payment verification failed.";
     return json({ error: message }, 400);
