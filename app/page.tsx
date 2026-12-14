@@ -63,7 +63,6 @@ export default function HomePage() {
   const [walletBalance,setWalletBalance]=useState(0);
   const [depositAmount,setDepositAmount]=useState("100");
   const [selectedPlan,setSelectedPlan]=useState(""); const [paymentReference,setPaymentReference]=useState(""); const [paymentProof,setPaymentProof]=useState<File|null>(null);
-  const [paymentIntent,setPaymentIntent]=useState<{id:string;amount:number;upiVpa:string}|null>(null);
   const [storeMessage,setStoreMessage]=useState(""); const [savingPayment,setSavingPayment]=useState(false); const [role,setRole]=useState("user");
   const [redeemCode,setRedeemCode]=useState(""); const [redeemBusy,setRedeemBusy]=useState(false); const [redeemMessage,setRedeemMessage]=useState("");
   const [myPayments,setMyPayments]=useState<{id:string;provider_reference:string|null;amount_inr:number;status:string;created_at:string;admin_note:string|null;user_note:string|null;payment_type?:string}[]>([]);
@@ -475,60 +474,27 @@ export default function HomePage() {
     setRedeemBusy(false);
   }
 
-  async function generateWalletPayment(){
+  async function submitWalletDeposit(){
     if(!backend){setStoreMessage("Payment service is unavailable.");return;}
     const amount=Number(depositAmount);
-    if(!Number.isFinite(amount)||amount<1||amount>50000||Math.abs(Math.round(amount*100)-amount*100)>0.000001){setStoreMessage("Enter an amount from ₹1 to ₹50,000 (up to 2 decimal places).");return;}
-    setSavingPayment(true);setStoreMessage("");
-    try{
-      const {data:{user}}=await backend.auth.getUser();
-      if(!user?.getIdToken)throw new Error("Please sign in again.");
-      const token=await user.getIdToken();
-      const response=await fetch("/api/payments/create",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({amount})});
-      const result=await response.json().catch(()=>({}));
-      if(!response.ok)throw new Error(result.error||"Could not create payment order.");
-      setPaymentIntent({id:String(result.paymentId),amount:Number(result.amount),upiVpa:String(result.upiVpa)});
-      setPaymentUpiId(String(result.upiVpa));
-      setPaymentReference("");
-      setStoreMessage("Payment QR generated. Pay the exact amount, then enter the UTR to verify.");
-    }catch(error){setStoreMessage(error instanceof Error?error.message:"Could not create payment order.");}
-    finally{setSavingPayment(false);}
-  }
-
-  async function cancelWalletPayment(){
-    if(!backend||!paymentIntent){setPaymentIntent(null);setPaymentReference("");return;}
-    setSavingPayment(true);
-    try{
-      const {data:{user}}=await backend.auth.getUser();
-      if(!user?.getIdToken)throw new Error("Please sign in again.");
-      const token=await user.getIdToken();
-      const response=await fetch("/api/payments/cancel",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({paymentId:paymentIntent.id})});
-      const result=await response.json().catch(()=>({}));
-      if(!response.ok)throw new Error(result.error||"Could not cancel payment order.");
-      setPaymentIntent(null);setPaymentReference("");setStoreMessage("Payment order cancelled. No wallet credit was made.");
-    }catch(error){setStoreMessage(error instanceof Error?error.message:"Could not cancel payment order.");}
-    finally{setSavingPayment(false);}
-  }
-
-  async function verifyWalletPayment(){
-    if(!backend||!paymentIntent){setStoreMessage("Generate a payment QR first.");return;}
+    if(!Number.isFinite(amount)||amount<10||amount>50000||Math.abs(Math.round(amount*100)-amount*100)>0.000001){setStoreMessage("Enter an amount from ₹10 to ₹50,000 (up to 2 decimal places).");return;}
     const utr=paymentReference.trim();
-    if(!/^[a-zA-Z0-9-]{6,80}$/.test(utr)){setStoreMessage("Enter a valid UTR / transaction reference (6–80 characters).");return;}
+    if(utr.length<6||utr.length>80){setStoreMessage("Enter a valid UTR / transaction reference (6–80 characters).");return;}
     setSavingPayment(true);setStoreMessage("");
-    try{
-      const {data:{user}}=await backend.auth.getUser();
-      if(!user?.getIdToken)throw new Error("Please sign in again.");
-      const token=await user.getIdToken();
-      const response=await fetch("/api/payments/verify",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({paymentId:paymentIntent.id,utr})});
-      const result=await response.json().catch(()=>({}));
-      if(!response.ok||result.success!==true)throw new Error(result.error||"Payment could not be verified.");
-      setStoreMessage("Payment verified successfully. ₹"+Number(result.amount||paymentIntent.amount).toFixed(2)+" has been credited to your wallet.");
-      setPaymentIntent(null);setPaymentReference("");
-      const {data:profile}=await backend.from("profiles").select("wallet_balance").eq("id",user.id).maybeSingle();
-      setWalletBalance(Number(profile?.wallet_balance||result.balance||0));
-      await loadMyPayments();
-    }catch(error){setStoreMessage(error instanceof Error?error.message:"Payment verification failed.");}
-    finally{setSavingPayment(false);}
+    const {data:{user}}=await backend.auth.getUser();
+    if(!user){setStoreMessage("Please sign in again.");setSavingPayment(false);return;}
+    let proofUrl="";
+    if(paymentProof){
+      if(!["image/png","image/jpeg","image/webp"].includes(paymentProof.type)||paymentProof.size>5*1024*1024){setStoreMessage("Payment proof must be JPG, PNG or WebP under 5 MB.");setSavingPayment(false);return;}
+      const path=user.id+"/wallet-proof-"+Date.now()+"."+paymentProof.name.split(".").pop();
+      const {error:uploadError}=await backend.storage.from("cyberx-user-media").upload(path,paymentProof,{contentType:paymentProof.type,upsert:false});
+      if(uploadError){setStoreMessage(uploadError.message);setSavingPayment(false);return;}
+      proofUrl=path;
+    }
+    const {error}=await backend.rpc("create_wallet_deposit_request",{p_amount_inr:amount,p_utr:utr,p_proof_url:proofUrl||null});
+    if(error)setStoreMessage(error.message);
+    else {setStoreMessage("Deposit request submitted. Wallet balance will update only after the admin verifies the payment in the receiving account and approves it.");setPaymentReference("");setPaymentProof(null);await loadMyPayments();}
+    setSavingPayment(false);
   }
 
   async function submitPayment(){
@@ -751,8 +717,8 @@ export default function HomePage() {
 
       {page === "Store" && <div className="content-panel" style={{maxWidth:"none"}}>
         <div className="section-head" style={{marginTop:0}}><h3><Store size={18} style={{verticalAlign:"middle",marginRight:8}}/>Wallet & Deposits</h3><strong>Balance: ₹{walletBalance.toFixed(2)}</strong></div>
-        {paymentIntent&&<div style={{textAlign:"center",padding:16,background:"#fff",borderRadius:18,marginBottom:16}}><img src={"https://api.qrserver.com/v1/create-qr-code/?size=260x260&data="+encodeURIComponent("upi://pay?pa="+paymentIntent.upiVpa+"&pn=CyberOsintIndia&am="+paymentIntent.amount.toFixed(2)+"&cu=INR&tn=Wallet%20"+paymentIntent.id+"&tr="+paymentIntent.id)} alt="Dynamic UPI payment QR" style={{width:240,maxWidth:"100%",height:"auto",objectFit:"contain"}}/><p style={{color:"#123",fontWeight:700}}>Pay exactly ₹{paymentIntent.amount.toFixed(2)}</p><small style={{color:"#456"}}>Order: {paymentIntent.id}</small></div>}{!paymentIntent&&paymentQr&&<div style={{textAlign:"center",padding:16,background:"#fff",borderRadius:18,marginBottom:16}}><img src={paymentQr} alt="Payment QR" style={{width:220,maxWidth:"100%",height:"auto",objectFit:"contain"}}/><p style={{color:"#123",fontWeight:700}}>Scan to pay</p></div>}
-        {(paymentIntent?.upiVpa||paymentUpiId)&&<div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,padding:14,border:"1px solid #cfe2fb",borderRadius:12,background:"#f7faff",marginBottom:12}}><div><small style={{display:"block",color:"#647794"}}>UPI ID</small><strong style={{color:"#123",overflowWrap:"anywhere"}}>{paymentIntent?.upiVpa||paymentUpiId}</strong></div><button className="secondary-btn" type="button" onClick={()=>{void navigator.clipboard?.writeText(paymentIntent?.upiVpa||paymentUpiId);setStoreMessage("UPI ID copied.");}}> <Copy size={15}/> Copy</button></div>}
+        {paymentQr&&<div style={{textAlign:"center",padding:16,background:"#fff",borderRadius:18,marginBottom:16}}><img src={paymentQr} alt="Admin payment QR" style={{width:220,maxWidth:"100%",height:"auto",objectFit:"contain"}}/><p style={{color:"#123",fontWeight:700}}>Scan to pay</p></div>}
+        {paymentUpiId&&<div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,padding:14,border:"1px solid #cfe2fb",borderRadius:12,background:"#f7faff",marginBottom:12}}><div><small style={{display:"block",color:"#647794"}}>UPI ID</small><strong style={{color:"#123",overflowWrap:"anywhere"}}>{paymentUpiId}</strong></div><button className="secondary-btn" type="button" onClick={()=>{void navigator.clipboard?.writeText(paymentUpiId);setStoreMessage("UPI ID copied.");}}> <Copy size={15}/> Copy</button></div>}
         {paymentInstructions&&<p className="notice">{paymentInstructions}</p>}
         <div style={{padding:16,border:"1px solid #cfe2fb",borderRadius:14,background:"#f7faff",marginBottom:16}}>
           <div className="section-head" style={{marginTop:0}}><h3><Gift size={18} style={{verticalAlign:"middle",marginRight:7}}/>Redeem a code</h3><strong>₹{walletBalance.toFixed(2)} wallet</strong></div>
@@ -763,10 +729,11 @@ export default function HomePage() {
         </div>
         <div style={{padding:16,border:"1px solid #dce8f8",borderRadius:14,background:"#f7faff"}}>
           <h3 style={{marginTop:0}}>Add money to wallet</h3>
-          <p className="notice" style={{color:"#647794"}}>Generate a QR for the exact amount. After paying, submit the UTR; the server checks the gateway response and credits the wallet only after a successful exact-amount match.</p>
-          <label className="field-label">Deposit amount (₹1–₹50,000)</label><input className="field" type="number" min="1" max="50000" step="0.01" value={depositAmount} onChange={e=>setDepositAmount(e.target.value)} placeholder="Enter amount in INR" disabled={Boolean(paymentIntent)}/>
-          {!paymentIntent&&<button className="primary-btn" style={{marginTop:14}} disabled={savingPayment} onClick={()=>void generateWalletPayment()}>{savingPayment?"Creating order…":"Generate UPI QR"}</button>}
-          {paymentIntent&&<><label className="field-label">UPI UTR / Transaction ID *</label><input className="field" value={paymentReference} onChange={e=>setPaymentReference(e.target.value)} placeholder="Enter UTR from your payment app" maxLength={80}/><button className="primary-btn" style={{marginTop:14}} disabled={savingPayment||!paymentReference.trim()} onClick={()=>void verifyWalletPayment()}>{savingPayment?"Verifying payment…":"Verify payment & credit wallet"}</button><button className="secondary-btn" style={{marginTop:10}} disabled={savingPayment} onClick={()=>void cancelWalletPayment()}>Cancel payment order</button></>}
+          <p className="notice" style={{color:"#647794"}}>Pay using the QR shown above. Enter the exact amount and UTR from your payment app. This is a manual review flow; your balance is not credited until an administrator confirms receipt in the bank/UPI account.</p>
+          <label className="field-label">Deposit amount (₹10–₹50,000)</label><input className="field" type="number" min="10" max="50000" step="0.01" value={depositAmount} onChange={e=>setDepositAmount(e.target.value)} placeholder="Enter amount in INR"/>
+          <label className="field-label">UPI UTR / Transaction ID *</label><input className="field" value={paymentReference} onChange={e=>setPaymentReference(e.target.value)} placeholder="Enter UTR / transaction reference" maxLength={80}/>
+          <label className="field-label">Payment screenshot (optional)</label><input className="field" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setPaymentProof(e.target.files?.[0]||null)}/>
+          <button className="primary-btn" style={{marginTop:14}} disabled={savingPayment} onClick={()=>void submitWalletDeposit()}>{savingPayment?"Submitting…":"Submit deposit for admin approval"}</button>
         </div>
         {storeMessage&&<p className={/submitted|copied/i.test(storeMessage)?"notice":"error"}>{storeMessage}</p>}
         <div className="section-head"><h3>My deposit requests</h3><button className="text-link" onClick={()=>void loadMyPayments()}>Refresh</button></div>
