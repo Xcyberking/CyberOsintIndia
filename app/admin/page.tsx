@@ -191,6 +191,46 @@ export default function AdminPage() {
     return ()=>window.clearTimeout(timer);
   },[isAdmin,adminSessionExpiresAt]);
 
+  // Admin session: keep the session while the administrator is active. If the
+  // tab is closed, pagehide records the close time; returning after one hour
+  // signs out. An idle open tab also expires after one hour without activity.
+  useEffect(()=>{
+    if(!isAdmin||!authUser?.id)return;
+    const key="cyberx-admin-last-active:"+authUser.id;
+    const maxAge=60*60*1000;
+    let timer=0;
+    const clear=()=>{if(timer)window.clearTimeout(timer);};
+    const expire=()=>{localStorage.removeItem(key);void logout();};
+    const arm=()=>{
+      clear();
+      const last=Number(localStorage.getItem(key)||0);
+      const remaining=maxAge-(Date.now()-last);
+      if(!last||remaining<=0){expire();return;}
+      timer=window.setTimeout(expire,remaining);
+    };
+    const touch=()=>{
+      localStorage.setItem(key,String(Date.now()));
+      arm();
+    };
+    const onPageHide=()=>{localStorage.setItem(key,String(Date.now()));clear();};
+    const onVisibility=()=>{
+      if(document.visibilityState==="visible")arm();
+    };
+    const previous=Number(localStorage.getItem(key)||0);
+    if(previous&&Date.now()-previous>=maxAge){expire();return;}
+    touch();
+    const events=["pointerdown","keydown","touchstart","click","scroll"];
+    events.forEach(event=>window.addEventListener(event,touch,{passive:true}));
+    window.addEventListener("pagehide",onPageHide);
+    document.addEventListener("visibilitychange",onVisibility);
+    return ()=>{
+      clear();
+      events.forEach(event=>window.removeEventListener(event,touch));
+      window.removeEventListener("pagehide",onPageHide);
+      document.removeEventListener("visibilitychange",onVisibility);
+    };
+  },[isAdmin,authUser?.id]);
+
   const active=sections.find(s=>s.key===section)!;
   const loadRows=useCallback(async()=>{
     if(!backend||!isAdmin)return;
