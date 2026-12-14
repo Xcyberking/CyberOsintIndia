@@ -10,8 +10,8 @@ export async function POST(request: Request) {
     const user = await verifyBearer(request);
     const body = await request.json().catch(() => ({}));
     const amount = round2(Number(body.amount));
-    if (!Number.isFinite(amount) || amount < 10 || amount > 50000) {
-      return json({ error: "Deposit amount must be between ₹10 and ₹50,000." }, 400);
+    if (!Number.isFinite(amount) || amount < 1 || amount > 50000) {
+      return json({ error: "Deposit amount must be between ₹1 and ₹50,000." }, 400);
     }
 
     const db = adminDb();
