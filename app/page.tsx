@@ -495,6 +495,21 @@ export default function HomePage() {
     finally{setSavingPayment(false);}
   }
 
+  async function cancelWalletPayment(){
+    if(!backend||!paymentIntent){setPaymentIntent(null);setPaymentReference("");return;}
+    setSavingPayment(true);
+    try{
+      const {data:{user}}=await backend.auth.getUser();
+      if(!user?.getIdToken)throw new Error("Please sign in again.");
+      const token=await user.getIdToken();
+      const response=await fetch("/api/payments/cancel",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({paymentId:paymentIntent.id})});
+      const result=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(result.error||"Could not cancel payment order.");
+      setPaymentIntent(null);setPaymentReference("");setStoreMessage("Payment order cancelled. No wallet credit was made.");
+    }catch(error){setStoreMessage(error instanceof Error?error.message:"Could not cancel payment order.");}
+    finally{setSavingPayment(false);}
+  }
+
   async function verifyWalletPayment(){
     if(!backend||!paymentIntent){setStoreMessage("Generate a payment QR first.");return;}
     const utr=paymentReference.trim();
@@ -751,7 +766,7 @@ export default function HomePage() {
           <p className="notice" style={{color:"#647794"}}>Generate a QR for the exact amount. After paying, submit the UTR; the server checks the gateway response and credits the wallet only after a successful exact-amount match.</p>
           <label className="field-label">Deposit amount (₹1–₹50,000)</label><input className="field" type="number" min="1" max="50000" step="0.01" value={depositAmount} onChange={e=>setDepositAmount(e.target.value)} placeholder="Enter amount in INR" disabled={Boolean(paymentIntent)}/>
           {!paymentIntent&&<button className="primary-btn" style={{marginTop:14}} disabled={savingPayment} onClick={()=>void generateWalletPayment()}>{savingPayment?"Creating order…":"Generate UPI QR"}</button>}
-          {paymentIntent&&<><label className="field-label">UPI UTR / Transaction ID *</label><input className="field" value={paymentReference} onChange={e=>setPaymentReference(e.target.value)} placeholder="Enter UTR from your payment app" maxLength={80}/><button className="primary-btn" style={{marginTop:14}} disabled={savingPayment||!paymentReference.trim()} onClick={()=>void verifyWalletPayment()}>{savingPayment?"Verifying payment…":"Verify payment & credit wallet"}</button><button className="secondary-btn" style={{marginTop:10}} disabled={savingPayment} onClick={()=>{setPaymentIntent(null);setPaymentReference("");setStoreMessage("Payment order cancelled. No wallet credit was made.");}}>Cancel payment order</button></>}
+          {paymentIntent&&<><label className="field-label">UPI UTR / Transaction ID *</label><input className="field" value={paymentReference} onChange={e=>setPaymentReference(e.target.value)} placeholder="Enter UTR from your payment app" maxLength={80}/><button className="primary-btn" style={{marginTop:14}} disabled={savingPayment||!paymentReference.trim()} onClick={()=>void verifyWalletPayment()}>{savingPayment?"Verifying payment…":"Verify payment & credit wallet"}</button><button className="secondary-btn" style={{marginTop:10}} disabled={savingPayment} onClick={()=>void cancelWalletPayment()}>Cancel payment order</button></>}
         </div>
         {storeMessage&&<p className={/submitted|copied/i.test(storeMessage)?"notice":"error"}>{storeMessage}</p>}
         <div className="section-head"><h3>My deposit requests</h3><button className="text-link" onClick={()=>void loadMyPayments()}>Refresh</button></div>
