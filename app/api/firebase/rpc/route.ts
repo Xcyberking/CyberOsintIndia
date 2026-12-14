@@ -121,7 +121,6 @@ export async function POST(request: Request) {
         const paymentSnap = await tx.get(paymentRef);
         if (!paymentSnap.exists) throw new Error("Payment request not found.");
         const payment = paymentSnap.data()!;
-        if (payment.provider === "famgetway" && approve) throw new Error("FamGetway payments must be verified through the automatic UTR verification endpoint.");
         if (payment.status !== "pending") throw new Error("This payment has already been reviewed.");
         const now = new Date().toISOString();
         if (!approve) {
