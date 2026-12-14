@@ -716,31 +716,19 @@ export default function HomePage() {
       {page === "Notifications" && <div className="content-panel" style={{maxWidth:"none"}}><div className="section-head" style={{marginTop:0}}><h3>Announcements & Notifications</h3><button className="text-link" onClick={()=>navTo("Home")}>Back to dashboard</button></div>{noticeLoading ? <div className="empty">Loading announcements…</div> : announcements.length ? <div className="tool-list">{announcements.map((item,i)=><div className="tool-row" key={i}><div className="tool-icon"><Bell size={18}/></div><span><strong>{item.title}</strong><small>{item.body} · {new Date(item.created_at).toLocaleString()}</small></span></div>)}</div> : <div className="empty">No new announcements.</div>}</div>}
 
       {page === "Store" && <div className="content-panel" style={{maxWidth:"none"}}>
-        <div className="section-head" style={{marginTop:0}}><h3><Store size={18} style={{verticalAlign:"middle",marginRight:8}}/>Wallet & Deposits</h3><strong>Balance: ₹{walletBalance.toFixed(2)}</strong></div>
-        {paymentQr&&<div style={{textAlign:"center",padding:16,background:"#fff",borderRadius:18,marginBottom:16}}><img src={paymentQr} alt="Admin payment QR" style={{width:220,maxWidth:"100%",height:"auto",objectFit:"contain"}}/><p style={{color:"#123",fontWeight:700}}>Scan to pay</p></div>}
-        {paymentUpiId&&<div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,padding:14,border:"1px solid #cfe2fb",borderRadius:12,background:"#f7faff",marginBottom:12}}><div><small style={{display:"block",color:"#647794"}}>UPI ID</small><strong style={{color:"#123",overflowWrap:"anywhere"}}>{paymentUpiId}</strong></div><button className="secondary-btn" type="button" onClick={()=>{void navigator.clipboard?.writeText(paymentUpiId);setStoreMessage("UPI ID copied.");}}> <Copy size={15}/> Copy</button></div>}
-        {paymentInstructions&&<p className="notice">{paymentInstructions}</p>}
-        <div style={{padding:16,border:"1px solid #cfe2fb",borderRadius:14,background:"#f7faff",marginBottom:16}}>
-          <div className="section-head" style={{marginTop:0}}><h3><Gift size={18} style={{verticalAlign:"middle",marginRight:7}}/>Redeem a code</h3><strong>₹{walletBalance.toFixed(2)} wallet</strong></div>
-          <p className="notice" style={{color:"#647794"}}>Enter a code shared by the administrator. Each code can be used once per account and may have a limited number of users. The amount is added to your wallet.</p>
-          <label className="field-label">Redeem code</label><input className="field" value={redeemCode} onChange={e=>setRedeemCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g,"").slice(0,32))} placeholder="Enter your code" maxLength={32}/>
-          <button className="primary-btn" style={{marginTop:12}} disabled={redeemBusy||!redeemCode.trim()} onClick={()=>void submitRedeemCode()}>{redeemBusy?"Redeeming…":"Redeem code"}</button>
-          {redeemMessage&&<p className={redeemMessage.startsWith("Success")?"notice":"error"}>{redeemMessage}</p>}
+        <div className="section-head" style={{marginTop:0}}><h3><Store size={18} style={{verticalAlign:"middle",marginRight:8}}/>Plans & Wallet</h3><strong>Balance: ₹{walletBalance.toFixed(2)}</strong></div>
+        <div style={{padding:18,border:"1px solid #cfe2fb",borderRadius:16,background:"#f7faff",marginBottom:16}}>
+          <h3 style={{marginTop:0}}>Payment testing</h3>
+          <p className="notice">The previous manual QR upload, screenshot submission and admin-approval payment screen are disabled here. Open the isolated sandbox to test sample plan selection and UTR success/failure states. It does not collect money or activate a real plan.</p>
+          <a href="/payment-demo" className="primary-btn" style={{display:"inline-flex",alignItems:"center",justifyContent:"center",textDecoration:"none",marginTop:8}}>Open payment sandbox</a>
         </div>
-        <div style={{padding:16,border:"1px solid #dce8f8",borderRadius:14,background:"#f7faff"}}>
-          <h3 style={{marginTop:0}}>Add money to wallet</h3>
-          <p className="notice" style={{color:"#647794"}}>Pay using the QR shown above. Enter the exact amount and UTR from your payment app. This is a manual review flow; your balance is not credited until an administrator confirms receipt in the bank/UPI account.</p>
-          <label className="field-label">Deposit amount (₹10–₹50,000)</label><input className="field" type="number" min="10" max="50000" step="0.01" value={depositAmount} onChange={e=>setDepositAmount(e.target.value)} placeholder="Enter amount in INR"/>
-          <label className="field-label">UPI UTR / Transaction ID *</label><input className="field" value={paymentReference} onChange={e=>setPaymentReference(e.target.value)} placeholder="Enter UTR / transaction reference" maxLength={80}/>
-          <label className="field-label">Payment screenshot (optional)</label><input className="field" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setPaymentProof(e.target.files?.[0]||null)}/>
-          <button className="primary-btn" style={{marginTop:14}} disabled={savingPayment} onClick={()=>void submitWalletDeposit()}>{savingPayment?"Submitting…":"Submit deposit for admin approval"}</button>
-        </div>
-        {storeMessage&&<p className={/submitted|copied/i.test(storeMessage)?"notice":"error"}>{storeMessage}</p>}
-        <div className="section-head"><h3>My deposit requests</h3><button className="text-link" onClick={()=>void loadMyPayments()}>Refresh</button></div>
-        {myPayments.length?<div className="tool-list">{myPayments.map(item=><div className="tool-row" key={item.id}><div className="tool-icon"><CreditCard size={18}/></div><span><strong>₹{Number(item.amount_inr).toFixed(2)} · {item.status==="pending"?"Awaiting review":(item.status==="approved"||item.status==="success")?"Approved":"Rejected"}</strong><small>{item.payment_type==="wallet"?"Wallet deposit":"Plan payment"} · UTR: {item.provider_reference||"—"} · {new Date(item.created_at).toLocaleString()}</small>{item.admin_note&&<small>Admin note: {item.admin_note}</small>}</span></div>)}</div>:<div className="empty">No deposit requests submitted yet.</div>}
+        <div className="section-head"><h3><Gift size={18} style={{verticalAlign:"middle",marginRight:7}}/>Redeem a code</h3><strong>₹{walletBalance.toFixed(2)} wallet</strong></div>
+        <p className="notice">Enter a code shared by the administrator. Each code can be used once per account and may have a limited number of users.</p>
+        <label className="field-label">Redeem code</label><input className="field" value={redeemCode} onChange={e=>setRedeemCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g,"").slice(0,32))} placeholder="Enter your code" maxLength={32}/>
+        <button className="primary-btn" style={{marginTop:12}} disabled={redeemBusy||!redeemCode.trim()} onClick={()=>void submitRedeemCode()}>{redeemBusy?"Redeeming…":"Redeem code"}</button>
+        {redeemMessage&&<p className={redeemMessage.startsWith("Success")?"notice":"error"}>{redeemMessage}</p>}
         <div className="section-head"><h3>Wallet transaction history</h3><span className="notice">Latest 30</span></div>
         {walletTransactions.length?<div className="tool-list">{walletTransactions.map(item=><div className="tool-row" key={item.id}><div className="tool-icon"><Coins size={18}/></div><span><strong>{item.amount_inr>=0?"+":"−"}₹{Math.abs(Number(item.amount_inr)).toFixed(2)} · {item.transaction_type.replace("_"," ")}</strong><small>{item.description} · Balance ₹{Number(item.balance_after).toFixed(2)} · {new Date(item.created_at).toLocaleString()}</small></span></div>)}</div>:<div className="empty">Your wallet transactions will appear here.</div>}
-        <p className="notice">Tool charges are deducted from this wallet per query at the price the administrator set for that tool, and refunded automatically if the query fails. If your balance is too low you will be asked to deposit.</p>
       </div>}
       {page === "Support" && <div className="content-panel" style={{maxWidth:"none"}}>
         <div className="section-head" style={{marginTop:0}}><h3><CircleHelp size={18} style={{verticalAlign:"middle",marginRight:8}}/>Support Center</h3><span className="notice">Admin assistance</span></div>
