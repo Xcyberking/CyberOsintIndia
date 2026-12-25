@@ -6,10 +6,14 @@ import {
   Activity, AlertCircle, ArrowLeft, ArrowRight, Bell, Check, CheckCircle2, ChevronRight,
   CircleHelp, Clock3, Coins, Compass, Copy, Crown, Database, Download, Edit3, ExternalLink,
   Eye, EyeOff, Facebook, Fingerprint, Gift, Globe2, History, Home, Image as ImageIcon,
-  Instagram, LayoutGrid, Link2, LockKeyhole, LogOut, Mail, MessageCircle, Network, QrCode, RefreshCw,
+  Instagram, LayoutGrid, Link2, Lock, LockKeyhole, LogOut, Mail, MessageCircle, Network, QrCode, RefreshCw,
   Save, Search, Send, Settings, Share2, Shield, ShieldCheck, Smartphone, Sparkles, Store, Trash2, User,
   UserRoundSearch, Users, Wallet, Wifi, Wrench, X
 } from "lucide-react";
+import {
+  canUserAccessToolTier, getToolRequiredTier, getUserEffectiveTier, inferTierFromPlanName,
+  isPlanCurrentlyActive, TIER_LABEL, type ToolTier
+} from "@/lib/plans";
 
 type ToolKey = string;
 type ToolInfo = { key: ToolKey; title: string; description: string; icon: typeof Globe2; category: string };
@@ -34,6 +38,19 @@ type PlanItem = {
   price_inr: number;
   credits: number;
   duration_days: number;
+  tier?: ToolTier;
+  is_featured?: boolean;
+};
+type OfferItem = {
+  id: string;
+  title: string;
+  description: string;
+  badge: string;
+  discount_text: string;
+  cta_label: string;
+  cta_target: string;
+  expires_at: string | null;
+  created_at: string;
 };
 type ActivePaymentOrder = {
   id: string;
@@ -126,13 +143,17 @@ function formatPriceBadge(price: number) {
 }
 
 export default function HomePage() {
-  const [page, setPage] = useState("Splash");
+  const [page, setPage] = useState("Home");
   const [tool, setTool] = useState<ToolKey>("ip");
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [needDeposit, setNeedDeposit] = useState<{ required: number; balance: number } | null>(null);
+  const [lockedTier, setLockedTier] = useState<ToolTier | null>(null);
+  const [offers, setOffers] = useState<OfferItem[]>([]);
+  const [popupOffer, setPopupOffer] = useState<OfferItem | null>(null);
+  const [unreadNotices, setUnreadNotices] = useState(0);
   const [storeShortfall, setStoreShortfall] = useState<number | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [historySearch, setHistorySearch] = useState("");
@@ -330,49 +351,41 @@ export default function HomePage() {
     setReferralCredits((transactions || []).reduce((sum: number, row: { delta?: number }) => sum + (row.delta || 0), 0));
   }
 
-  useEffect(() => {
-    if (!backend) {
-      setAuthStatus("error");
-      setAuthMessage("Firebase is not configured. Add the six NEXT_PUBLIC_FIREBASE_* values in your hosting settings.");
-      setPage("Login");
-      return;
-    }
-    let active = true;
-    let catalogJob: Promise<void> | null = null;
-    const loadPublicCatalog = () => {
-      if (catalogJob) return catalogJob;
-      catalogJob = (async () => {
-        const [t, settingsResult] = await Promise.all([
-          backend.from("tools").select("slug,name,description,category,enabled,handler,credit_cost,price_inr,input_label,result_note,created_at,config").eq("enabled", true).order("created_at", { ascending: false }),
-          backend.from("site_settings").select("key,value").in("key", ["default_signup_credits", "referral_new_user_credits", "referral_reward"])
-        ]);
-        if (!active) return;
-        if (!t.error) setDbTools((t.data || []) as DbTool[]);
-        if (!settingsResult.error) {
-          const settings = Object.fromEntries((settingsResult.data || []).map((row: { key: string; value: unknown }) => [row.key, row.value]));
-          const rewardCredits = (value: unknown, fallback: number) => {
-            const raw = value && typeof value === "object" ? (value as { credits?: unknown }).credits : value;
-            const n = Number(raw);
-            return Number.isSafeInteger(n) && n >= 0 ? n : fallback;
-          };
-          setReferralRewards({
-            signup: rewardCredits(settings.default_signup_credits, 3),
-            referred: rewardCredits(settings.referral_new_user_credits, 7),
-            referrer: rewardCredits(settings.referral_reward, 3)
-          });
+  const loadCatalog = async () => {
+    try {
+      const res = await fetch("/api/public/catalog", { cache: "no-store" });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body.ok) {
+        if (Array.isArray(body.tools)) setDbTools(body.tools as DbTool[]);
+        if (Array.isArray(body.plans)) setPlans(body.plans as PlanItem[]);
+        if (Array.isArray(body.offers)) {
+          const liveOffers = body.offers as OfferItem[];
+          setOffers(liveOffers);
+          setUnreadNotices(liveOffers.length);
+          if (liveOffers.length > 0) {
+            const top = liveOffers[0];
+            try {
+              const dismissed = localStorage.getItem("cx_dismissed_offer");
+              if (dismissed !== top.id) setPopupOffer(top);
+            } catch {
+              setPopupOffer(top);
+            }
+          }
         }
-      })().finally(() => { catalogJob = null; });
-      return catalogJob;
-    };
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    let active = true;
+    // Always open straight on the Home page and load public tools, plans & offers immediately.
+    void loadCatalog();
+    if (!backend) return;
 
     void backend.auth.getSession().then(({ data }: { data: { session: { user: AuthSessionUser } | null } }) => {
       if (!active) return;
       if (data.session?.user) {
         void hydrateUser(data.session.user);
-        setPage("Home");
-        void loadPublicCatalog();
-      } else {
-        setPage("Login");
       }
     });
 
@@ -385,16 +398,16 @@ export default function HomePage() {
         setProfileBio("");
         setAvatarUrl("");
         setWalletBalance(0);
+        setPlanName("Free");
+        setPlanExpires("");
         setRole("user");
         setHistory([]);
-        setDbTools([]);
-        setPage("Login");
       } else {
         setUserEmail(session.user.email || "");
-        setPage(prev => (prev === "Splash" || prev === "Login" || prev === "Register" ? "Home" : prev));
+        setPage(prev => (prev === "Login" || prev === "Register" ? "Home" : prev));
         Promise.resolve().then(() => {
           void hydrateUser(session.user);
-          void loadPublicCatalog();
+          void loadCatalog();
         });
       }
     });
@@ -448,19 +461,21 @@ export default function HomePage() {
     if (!query.trim() || busy) return;
     if (!userEmail) {
       setAuthStatus("error");
-      setAuthMessage("Please login or register before using research tools.");
+      setAuthMessage("Please login or register to run research tools.");
       setAuthMode("login");
       setPage("Login");
       return;
     }
 
     const configuredTool = getDbTool(tool);
-    const priceNow = Number(configuredTool?.price_inr || 0);
+    const requiredTier = getToolRequiredTier(configuredTool);
     setNeedDeposit(null);
-    if (role !== "admin" && priceNow > 0 && walletBalance + 0.0001 < priceNow) {
+    setLockedTier(null);
+
+    if (!canUserAccessToolTier(role, planName, planExpires, requiredTier)) {
       setError("");
       setResult(null);
-      setNeedDeposit({ required: priceNow, balance: walletBalance });
+      setLockedTier(requiredTier);
       return;
     }
 
@@ -468,28 +483,10 @@ export default function HomePage() {
     setError("");
     setResult(null);
     setCopiedJson(false);
-    let walletChargeId = "";
     try {
-      const configuredApi = String(configuredTool?.config?.api_url || "").trim();
       let data: unknown;
 
-      if (!(configuredTool && configuredApi)) {
-        if (!backend) throw new Error("Firebase Authentication is unavailable.");
-        const { data: { user } } = await backend.auth.getUser();
-        if (!user?.getIdToken) throw new Error("Please sign in again.");
-        const token = await user.getIdToken();
-        const chargeResponse = await fetch("/api/tools/charge", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-          body: JSON.stringify({ slug: TOOL_SLUG[tool] || tool })
-        });
-        const chargeBody = await chargeResponse.json().catch(() => ({}));
-        if (!chargeResponse.ok) throw new Error(chargeBody.error || "Wallet charge failed.");
-        walletChargeId = String(chargeBody.chargeId || "");
-        if (typeof chargeBody.remaining_wallet === "number") setWalletBalance(chargeBody.remaining_wallet);
-      }
-
-      if (configuredTool && configuredApi) {
+      if (configuredTool && configuredTool.handler === "custom") {
         if (!backend) throw new Error("Firebase Authentication is unavailable.");
         const { data: { user } } = await backend.auth.getUser();
         if (!user?.getIdToken) throw new Error("Please sign in again.");
@@ -500,9 +497,15 @@ export default function HomePage() {
           body: JSON.stringify({ slug: configuredTool.slug, query: query.trim() })
         });
         const proxyResult = await proxyResponse.json().catch(() => ({}));
-        if (!proxyResponse.ok || proxyResult?.error) throw new Error(proxyResult?.error || "Custom API query failed.");
+        if (!proxyResponse.ok || proxyResult?.error) {
+          if (proxyResult?.required_tier) {
+            setLockedTier(proxyResult.required_tier as ToolTier);
+            setError("");
+            return;
+          }
+          throw new Error(proxyResult?.error || "Custom API query failed.");
+        }
         data = proxyResult.result;
-        if (typeof proxyResult.remaining_wallet === "number") setWalletBalance(proxyResult.remaining_wallet);
       } else if (tool === "ip") {
         const response = await fetch("/api/ip?address=" + encodeURIComponent(query.trim()));
         data = await response.json();
@@ -617,29 +620,8 @@ export default function HomePage() {
       setResult(data);
       await addHistory(tool, selectedTool.title, query.trim());
     } catch (e) {
-      if (walletChargeId && backend) {
-        try {
-          const { data: { user } } = await backend.auth.getUser();
-          const token = await user?.getIdToken?.();
-          if (token) {
-            const r = await fetch("/api/tools/refund", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-              body: JSON.stringify({ chargeId: walletChargeId })
-            });
-            const b = await r.json().catch(() => ({}));
-            if (r.ok && typeof b.remaining_wallet === "number") setWalletBalance(b.remaining_wallet);
-          }
-        } catch {}
-      }
       const message = e instanceof Error ? e.message : "Something went wrong.";
-      if (/insufficient wallet balance/i.test(message)) {
-        const m = message.match(/Required ₹([\d.]+), available ₹([\d.]+)/);
-        setNeedDeposit({ required: m ? Number(m[1]) : priceNow, balance: m ? Number(m[2]) : walletBalance });
-        setError("");
-      } else {
-        setError(message);
-      }
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -757,20 +739,26 @@ export default function HomePage() {
 
   async function openNotifications() {
     setPage("Notifications");
+    setUnreadNotices(0);
     setNoticeLoading(true);
     setNoticeError("");
-    if (backend) {
-      const { data, error: fetchErr } = await backend
-        .from("announcements")
-        .select("title,body,created_at")
-        .eq("active", true)
-        .order("created_at", { ascending: false })
-        .limit(30);
-      if (fetchErr) setNoticeError(fetchErr.message);
-      else setAnnouncements(data || []);
+    try {
+      const res = await fetch("/api/announcements", { cache: "no-store" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || "Could not load announcements.");
+      setAnnouncements((body.announcements || []) as typeof announcements);
+    } catch (err) {
+      setNoticeError(err instanceof Error ? err.message : "Could not load notifications.");
     }
     setNoticeLoading(false);
   }
+
+  const dismissPopupOffer = () => {
+    if (popupOffer) {
+      try { localStorage.setItem("cx_dismissed_offer", popupOffer.id); } catch {}
+    }
+    setPopupOffer(null);
+  };
 
   const referralInviteUrl = () => typeof window !== "undefined"
     ? window.location.origin + "/?ref=" + encodeURIComponent(referralCode)
@@ -914,24 +902,36 @@ export default function HomePage() {
   }
 
   async function loadStoreData() {
-    if (!backend) return;
     setPlansLoading(true);
-    setPaymentsLoading(true);
-    const { data: { user } } = await backend.auth.getUser();
-    const [plansRes, paymentsRes] = await Promise.all([
-      backend.from("premium_plans").select("id,name,description,price_inr,credits,duration_days").eq("is_active", true).order("price_inr"),
-      user
-        ? backend.from("payment_records").select("id,provider,provider_reference,txn_id,payer_name,amount_inr,status,user_note,created_at").eq("user_id", user.id).order("created_at", { ascending: false }).limit(20)
-        : Promise.resolve({ data: [] as PaymentHistoryItem[] })
-    ]);
-    if (!plansRes.error && plansRes.data) setPlans(plansRes.data as PlanItem[]);
-    if (paymentsRes && paymentsRes.data) setMyPayments(paymentsRes.data as PaymentHistoryItem[]);
+    try {
+      const catRes = await fetch("/api/public/catalog", { cache: "no-store" });
+      const catBody = await catRes.json().catch(() => ({}));
+      if (catRes.ok && Array.isArray(catBody.plans)) setPlans(catBody.plans as PlanItem[]);
+    } catch {}
     setPlansLoading(false);
+
+    if (!backend) return;
+    const { data: { user } } = await backend.auth.getUser();
+    if (!user) { setMyPayments([]); return; }
+    setPaymentsLoading(true);
+    const paymentsRes = await backend
+      .from("payment_records")
+      .select("id,provider,provider_reference,txn_id,payer_name,amount_inr,status,user_note,created_at")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(20);
+    if (paymentsRes && paymentsRes.data) setMyPayments(paymentsRes.data as PaymentHistoryItem[]);
     setPaymentsLoading(false);
-    void loadWalletLedger();
   }
 
   async function startPlanCheckout(planId: string) {
+    if (!userEmail) {
+      setAuthStatus("info");
+      setAuthMessage("Sign in or create an account to activate your selected plan.");
+      setAuthMode("login");
+      setPage("Login");
+      return;
+    }
     if (!backend) { setQrError("Firebase is not configured."); return; }
     setQrBusyPlanId(planId);
     setQrError("");
@@ -1249,6 +1249,7 @@ export default function HomePage() {
             </button>
           </div>
           <div className="notice auth-foot-note">Public-source workspace only. Never share your password or verification codes.</div>
+          <button type="button" className="secondary-btn" style={{ width: "100%", marginTop: 12 }} onClick={() => setPage("Home")}>Back to Home</button>
         </div>
       </div>
     );
@@ -1286,10 +1287,10 @@ export default function HomePage() {
         <div className="sidebar-bottom">
           <div className="sidebar-wallet">
             <div className="sidebar-wallet-head">
-              <span><Wallet size={14} /> Wallet Balance</span>
-              <button type="button" onClick={() => navTo("Store")}>Top up</button>
+              <span><Crown size={14} /> Current Plan</span>
+              <button type="button" onClick={() => navTo("Store")}>Upgrade</button>
             </div>
-            <strong>₹{walletBalance.toFixed(2)}</strong>
+            <strong>{planName}</strong>
           </div>
           <div className="sidebar-safe">
             <Sparkles size={14} />
@@ -1310,13 +1311,14 @@ export default function HomePage() {
           </div>
           <div className="top-actions">
             {userEmail && (
-              <button type="button" className="wallet-pill" onClick={() => navTo("Store")} title="Open Wallet & Store">
-                <Coins size={15} />
-                <span>₹{walletBalance.toFixed(2)}</span>
+              <button type="button" className="wallet-pill" onClick={() => navTo("Store")} title="Active Membership Plan">
+                <Crown size={15} />
+                <span>{planName}</span>
               </button>
             )}
-            <button type="button" className="icon-btn" aria-label="Notifications" title="Notifications" onClick={() => void openNotifications()}>
+            <button type="button" className="icon-btn notif-bell-btn" aria-label="Notifications" title="Notifications" onClick={() => void openNotifications()}>
               <Bell size={17} />
+              {unreadNotices > 0 && <span className="notif-badge">{unreadNotices}</span>}
             </button>
             {userEmail ? (
               <>
@@ -1350,12 +1352,28 @@ export default function HomePage() {
                     Explore Tools <ArrowRight size={15} />
                   </button>
                   <button type="button" className="welcome-ghost" onClick={() => navTo("Store")}>
-                    <Wallet size={15} /> Manage Wallet
+                    <Crown size={15} /> View Plans
                   </button>
                 </div>
               </div>
               <div className="welcome-tag"><span className="status-dot" /> SYSTEM READY</div>
             </section>
+
+            {offers.length > 0 && (
+              <section className="offer-home-banner" role="region" aria-label="Special Offer">
+                <div className="offer-home-left">
+                  <span className="offer-badge-chip"><Gift size={13} /> {offers[0].badge || "OFFER"}</span>
+                  {offers[0].discount_text && <span className="offer-discount-chip">{offers[0].discount_text}</span>}
+                  <div>
+                    <strong>{offers[0].title}</strong>
+                    <p>{offers[0].description}{offers[0].expires_at ? ` · Ends ${new Date(offers[0].expires_at).toLocaleDateString()}` : ""}</p>
+                  </div>
+                </div>
+                <button type="button" className="primary-btn" onClick={() => navTo(offers[0].cta_target || "Store")}>
+                  {offers[0].cta_label || "Claim Offer"} <ArrowRight size={15} />
+                </button>
+              </section>
+            )}
 
             <section className="stats stats-4">
               <div className="stat-card">
@@ -1380,10 +1398,10 @@ export default function HomePage() {
                 </div>
               </div>
               <div className="stat-card stat-card-click" onClick={() => navTo("Store")} role="button" tabIndex={0} onKeyDown={e => { if (e.key === "Enter") navTo("Store"); }}>
-                <div className="stat-icon"><Coins size={20} /></div>
+                <div className="stat-icon"><Crown size={20} /></div>
                 <div>
-                  <div className="stat-label">WALLET BALANCE</div>
-                  <div className="stat-value">₹{walletBalance.toFixed(2)}</div>
+                  <div className="stat-label">ACTIVE PLAN</div>
+                  <div className="stat-value stat-value-sm">{planName}</div>
                 </div>
               </div>
             </section>
@@ -1396,17 +1414,20 @@ export default function HomePage() {
               <div className="tool-grid">
                 {visibleTools.slice(0, 6).map(item => {
                   const Icon = item.icon;
-                  const price = Number(getDbTool(item.key)?.price_inr || 0);
+                  const tier = getToolRequiredTier(getDbTool(item.key));
+                  const unlocked = canUserAccessToolTier(role, planName, planExpires, tier);
                   return (
                     <button type="button" className="tool-card" key={item.key} onClick={() => goTool(item.key)}>
                       <div className="tool-card-top">
                         <div className="tool-icon"><Icon size={21} /></div>
-                        <span className={"price-pill " + (price > 0 ? "paid" : "free")}>{formatPriceBadge(price)}</span>
+                        <span className={"tier-badge " + tier}>
+                          {!unlocked && <Lock size={10} />} {TIER_LABEL[tier]}
+                        </span>
                       </div>
                       <span className="tool-cat">{item.category}</span>
                       <strong>{item.title}</strong>
                       <small>{item.description}</small>
-                      <span className="tool-launch">Launch tool <ArrowRight size={13} /></span>
+                      <span className="tool-launch">{unlocked ? <>Launch tool <ArrowRight size={13} /></> : <><Lock size={12} /> Requires {TIER_LABEL[tier]} plan</>}</span>
                     </button>
                   );
                 })}
@@ -1483,17 +1504,20 @@ export default function HomePage() {
               <div className="tool-grid">
                 {filteredTools.map(item => {
                   const Icon = item.icon;
-                  const price = Number(getDbTool(item.key)?.price_inr || 0);
+                  const tier = getToolRequiredTier(getDbTool(item.key));
+                  const unlocked = canUserAccessToolTier(role, planName, planExpires, tier);
                   return (
                     <button type="button" className="tool-card" key={item.key} onClick={() => goTool(item.key)}>
                       <div className="tool-card-top">
                         <div className="tool-icon"><Icon size={21} /></div>
-                        <span className={"price-pill " + (price > 0 ? "paid" : "free")}>{formatPriceBadge(price)}</span>
+                        <span className={"tier-badge " + tier}>
+                          {!unlocked && <Lock size={10} />} {TIER_LABEL[tier]}
+                        </span>
                       </div>
                       <span className="tool-cat">{item.category}</span>
                       <strong>{item.title}</strong>
                       <small>{item.description}</small>
-                      <span className="tool-launch">Open workspace <ArrowRight size={13} /></span>
+                      <span className="tool-launch">{unlocked ? <>Open workspace <ArrowRight size={13} /></> : <><Lock size={12} /> Requires {TIER_LABEL[tier]} plan</>}</span>
                     </button>
                   );
                 })}
@@ -1521,14 +1545,18 @@ export default function HomePage() {
             <div className="tool-icon" style={{ width: 58, height: 58, marginTop: 22 }}><PageIcon size={28} /></div>
             <div className="notice tool-meta-bar">
               {role === "admin" ? (
-                <span><Crown size={13} /> Admin mode — unlimited queries</span>
-              ) : (
-                <>
-                  <span>Cost: <b>{formatPriceBadge(currentToolPrice)}</b> / successful query</span>
-                  <span>·</span>
-                  <span>Wallet: <b>₹{walletBalance.toFixed(2)}</b></span>
-                </>
-              )}
+                <span><Crown size={13} /> Admin mode — full access to all tiers</span>
+              ) : (() => {
+                const reqTier = getToolRequiredTier(getDbTool(tool));
+                const ok = canUserAccessToolTier(role, planName, planExpires, reqTier);
+                return (
+                  <>
+                    <span className={"tier-badge " + reqTier}>{TIER_LABEL[reqTier]} Tool</span>
+                    <span>·</span>
+                    <span>Your plan: <b>{planName}</b> ({ok ? "Unlocked" : `Upgrade to ${TIER_LABEL[reqTier]}`})</span>
+                  </>
+                );
+              })()}
             </div>
             <label className="field-label">
               {getDbTool(tool)?.input_label || (
@@ -1571,19 +1599,25 @@ export default function HomePage() {
               </div>
             )}
 
+            {lockedTier && (
+              <div className="deposit-alert" role="alert">
+                <strong><Lock size={16} /> {TIER_LABEL[lockedTier]} Plan Required</strong>
+                <p>
+                  This tool is available on <b>{TIER_LABEL[lockedTier]}</b> and higher plans.
+                  Your current plan is <b>{planName}</b>. Activate a {TIER_LABEL[lockedTier]} plan to unlock it instantly!
+                </p>
+                <button type="button" className="primary-btn" onClick={() => { setLockedTier(null); navTo("Store"); }}>
+                  Upgrade Plan <ArrowRight size={15} />
+                </button>
+              </div>
+            )}
+
             {needDeposit && (
               <div className="deposit-alert" role="alert">
-                <strong><Wallet size={16} /> Wallet balance is too low</strong>
-                <p>
-                  This query costs <b>₹{needDeposit.required.toFixed(2)}</b> and your wallet has <b>₹{needDeposit.balance.toFixed(2)}</b>.
-                  Add at least <b>₹{Math.max(0, needDeposit.required - needDeposit.balance).toFixed(2)}</b> more to continue.
-                </p>
-                <button type="button" className="primary-btn" onClick={() => {
-                  const shortfall = Math.max(0, needDeposit.required - needDeposit.balance);
-                  setStoreShortfall(shortfall);
-                  navTo("Store");
-                }}>
-                  Activate a Plan <ArrowRight size={15} />
+                <strong><Crown size={16} /> Plan upgrade required</strong>
+                <p>Activate a plan to unlock all premium research tools instantly.</p>
+                <button type="button" className="primary-btn" onClick={() => navTo("Store")}>
+                  View Plans <ArrowRight size={15} />
                 </button>
               </div>
             )}
@@ -1920,15 +1954,17 @@ export default function HomePage() {
                   {plans.map(plan => {
                     const isSelected = activeOrder?.plan_id === plan.id;
                     const isBusy = qrBusyPlanId === plan.id;
+                    const tier = inferTierFromPlanName(plan.name, plan.tier);
                     return (
-                      <article className={"plan-card " + (isSelected ? "selected" : "")} key={plan.id}>
+                      <article className={"plan-card " + (isSelected ? "selected" : "") + (plan.is_featured ? " featured" : "")} key={plan.id}>
                         <div className="plan-card-head">
+                          <span className={"tier-badge " + tier}>{TIER_LABEL[tier]}</span>
                           <span className="plan-duration">{plan.duration_days} Days</span>
-                          {Number(plan.credits) > 0 && <span className="price-pill free">+₹{Number(plan.credits).toFixed(0)} bonus</span>}
                         </div>
+                        {plan.is_featured && <span className="offer-discount-chip" style={{ alignSelf: "flex-start" }}>★ Most Popular</span>}
                         <h4>{plan.name}</h4>
                         <div className="plan-price">₹{Number(plan.price_inr).toFixed(2)}</div>
-                        <p>{plan.description || "Instant automated activation via UPI QR verification."}</p>
+                        <p>{plan.description || `Unlocks ${TIER_LABEL[tier]} tools for ${plan.duration_days} days with instant UPI QR verification.`}</p>
                         <button
                           type="button"
                           className="primary-btn"
@@ -2268,6 +2304,24 @@ export default function HomePage() {
           </div>
         )}
       </main>
+
+      {popupOffer && page === "Home" && (
+        <div className="offer-popup-card" role="dialog" aria-label="New offer notification">
+          <div className="offer-popup-top">
+            <span className="offer-badge-chip"><Gift size={12} /> {popupOffer.badge || "NEW OFFER"}</span>
+            <button type="button" className="offer-popup-close" onClick={dismissPopupOffer} aria-label="Dismiss"><X size={15} /></button>
+          </div>
+          <h4>{popupOffer.title}</h4>
+          {popupOffer.discount_text && <span className="offer-discount-chip">{popupOffer.discount_text}</span>}
+          <p>{popupOffer.description}</p>
+          <div className="offer-popup-actions">
+            <button type="button" className="primary-btn" style={{ flex: 1, padding: "9px 14px", fontSize: 12 }} onClick={() => { dismissPopupOffer(); navTo(popupOffer.cta_target || "Store"); }}>
+              {popupOffer.cta_label || "Claim Offer"}
+            </button>
+            <button type="button" className="secondary-btn" style={{ padding: "9px 12px", fontSize: 12 }} onClick={dismissPopupOffer}>Later</button>
+          </div>
+        </div>
+      )}
 
       <nav className="mobile-nav" aria-label="Primary navigation">
         {[

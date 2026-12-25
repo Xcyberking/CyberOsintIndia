@@ -248,6 +248,16 @@ export async function POST(request: Request) {
       return json({ data: true });
     }
 
+    if (name === "admin_remove_plan") {
+      const userId = String(args.p_target_user_id || "").trim();
+      if (!userId) throw new Error("Target user ID is required.");
+      const userRef = db.collection("profiles").doc(userId);
+      const snap = await userRef.get();
+      if (!snap.exists) throw new Error("User not found.");
+      await userRef.update({ plan_name: "Free", plan_expires_at: null, updated_at: new Date().toISOString() });
+      return json({ data: true });
+    }
+
     return json({ error: "Unsupported operation." }, 400);
   } catch (e) { return json({ error: e instanceof Error ? e.message : "Request failed." }, 400); }
 }
