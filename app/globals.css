@@ -258,3 +258,62 @@ textarea.field{font-family:inherit;resize:vertical}
   .welcome-cta,.welcome-ghost{flex:1;justify-content:center;font-size:12px;padding:10px 12px}
   .avatar-btn{width:36px;height:36px}
 }
+
+/* ---------- UPI QR Plan Activation Hub ---------- */
+.hero-plan-badge{display:inline-flex;align-items:center;gap:8px;padding:10px 16px;border-radius:999px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);color:#fff;font:800 11.5px 'Space Grotesk',sans-serif;letter-spacing:.7px;white-space:nowrap}
+.plans-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.plan-card{display:flex;flex-direction:column;gap:8px;padding:20px;border:1.5px solid rgba(var(--t-rgb,8,120,255),.18);border-radius:18px;background:linear-gradient(180deg,#fff,#f8fbff);box-shadow:0 8px 22px rgba(var(--t-rgb,8,120,255),.07);transition:transform .18s,border-color .18s,box-shadow .18s}
+.plan-card:hover{transform:translateY(-3px);border-color:rgba(var(--t-rgb,8,120,255),.5);box-shadow:0 16px 32px rgba(var(--t-rgb,8,120,255),.16)}
+.plan-card.selected{border-color:var(--t-accent,#0878ff);box-shadow:0 0 0 3px rgba(var(--t-rgb,8,120,255),.16),0 16px 34px rgba(var(--t-rgb,8,120,255),.18)}
+.plan-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.plan-duration{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;background:rgba(var(--t-rgb,8,120,255),.12);color:var(--t-accent2,#0757e9);font-size:10.5px;font-weight:800;letter-spacing:.3px}
+.plan-card h4{margin:6px 0 0;font:700 17px 'Space Grotesk',sans-serif;color:#102b56}
+.plan-price{font:800 30px 'Space Grotesk',sans-serif;color:var(--t-accent2,#0757e9);font-variant-numeric:tabular-nums;letter-spacing:-.8px}
+.plan-card p{margin:0 0 12px;font-size:12.5px;color:#5a6e8c;line-height:1.55}
+
+.qr-checkout-panel{background:#fff;border:1.5px solid rgba(var(--t-rgb,8,120,255),.32);border-radius:22px;padding:22px;box-shadow:0 22px 54px rgba(var(--t-rgb,8,120,255),.16);color:#10234a}
+.qr-checkout-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.qr-checkout-head h3{display:flex;align-items:center;gap:8px;margin:5px 0 4px;font:700 20px 'Space Grotesk',sans-serif;color:#0f2a57}
+.qr-checkout-head small{font-size:12px;color:#607491}
+.qr-timer{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:999px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font:800 13.5px ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
+.qr-timer.urgent{background:#fff1f2;border-color:#fecdd3;color:#be123c}
+.qr-progress-track{height:5px;border-radius:999px;background:#e5edf9;overflow:hidden;margin:14px 0 20px}
+.qr-progress-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--t-light,#28caff),var(--t-accent,#0878ff));transition:width 1s linear}
+.qr-progress-fill.urgent{background:linear-gradient(90deg,#fb7185,#e11d48)}
+
+.qr-checkout-body{display:grid;grid-template-columns:280px minmax(0,1fr);gap:24px;align-items:start}
+.qr-image-box{display:flex;flex-direction:column;align-items:center;gap:10px}
+.qr-frame{position:relative;width:240px;height:240px;padding:10px;border-radius:18px;background:#fff;border:1.5px solid #d7e4f6;box-shadow:0 12px 28px rgba(15,45,100,.1);display:grid;place-items:center;overflow:hidden}
+.qr-frame img{width:100%;height:100%;display:block;border-radius:10px}
+.qr-frame.expired img{filter:blur(6px);opacity:.4}
+.qr-expired-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:rgba(15,23,42,.58);color:#fff;text-align:center;padding:12px}
+.qr-expired-overlay strong{font-size:16px}
+.qr-expired-overlay small{font-size:11px;color:#e2e8f0}
+.upi-open-btn{width:100%;max-width:240px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:11px 14px;text-decoration:none}
+
+.qr-details-box{display:grid;gap:12px;min-width:0}
+.qr-copy-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 15px;border-radius:14px;border:1px solid #dce8f8;background:#f7faff}
+.qr-copy-card small{display:block;font-size:9.5px;font-weight:800;letter-spacing:.9px;color:#64748b}
+.qr-copy-card strong{display:block;font-size:15px;color:#0f2a57;margin-top:3px;overflow-wrap:anywhere}
+.qr-copy-card .secondary-btn{display:inline-flex;align-items:center;gap:5px;padding:8px 12px;font-size:12px;flex:none}
+.qr-verify-box{padding:14px 16px;border-radius:16px;border:1px solid rgba(var(--t-rgb,8,120,255),.22);background:#f9fbff}
+.qr-verify-btn{width:100%;margin-top:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px}
+
+.plan-success-card{display:flex;align-items:flex-start;gap:15px;padding:20px;border-radius:18px;border:1.5px solid #86efac;background:linear-gradient(135deg,#f0fdf4,#ecfdf5);color:#065f46;box-shadow:0 12px 28px rgba(16,185,129,.14)}
+.plan-success-icon{width:48px;height:48px;flex:none;border-radius:14px;background:#dcfce7;color:#059669;display:grid;place-items:center}
+.plan-success-card h3{margin:0 0 6px;font:700 18px 'Space Grotesk',sans-serif;color:#064e3b}
+.plan-success-card p{margin:0;font-size:13px;line-height:1.55}
+.plan-receipt-meta{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:10px;font-size:12px;color:#047857}
+.plan-receipt-meta code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#dcfce7;padding:2px 6px;border-radius:5px;color:#065f46;font-weight:700}
+
+@media(max-width:780px){
+  .qr-checkout-body{grid-template-columns:1fr;justify-items:stretch}
+  .qr-image-box{padding-bottom:8px}
+  .qr-frame{width:220px;height:220px}
+}
+@media(max-width:650px){
+  .qr-checkout-panel{padding:16px}
+  .qr-checkout-head h3{font-size:17px}
+  .plan-success-card{flex-direction:column}
+  .plans-grid{grid-template-columns:1fr}
+}

@@ -6,8 +6,8 @@ import {
   Activity, AlertCircle, ArrowLeft, ArrowRight, Bell, Check, CheckCircle2, ChevronRight,
   CircleHelp, Clock3, Coins, Compass, Copy, Crown, Database, Download, Edit3, ExternalLink,
   Eye, EyeOff, Facebook, Fingerprint, Gift, Globe2, History, Home, Image as ImageIcon,
-  Instagram, LayoutGrid, Link2, LockKeyhole, LogOut, Mail, MessageCircle, Network, RefreshCw,
-  Save, Search, Send, Settings, Share2, Shield, ShieldCheck, Sparkles, Store, Trash2, User,
+  Instagram, LayoutGrid, Link2, LockKeyhole, LogOut, Mail, MessageCircle, Network, QrCode, RefreshCw,
+  Save, Search, Send, Settings, Share2, Shield, ShieldCheck, Smartphone, Sparkles, Store, Trash2, User,
   UserRoundSearch, Users, Wallet, Wifi, Wrench, X
 } from "lucide-react";
 
@@ -26,6 +26,49 @@ type DbTool = {
   result_note: string;
   created_at?: string;
   config?: Record<string, unknown>;
+};
+type PlanItem = {
+  id: string;
+  name: string;
+  description: string;
+  price_inr: number;
+  credits: number;
+  duration_days: number;
+};
+type ActivePaymentOrder = {
+  id: string;
+  plan_id: string;
+  plan_name: string;
+  amount_inr: number;
+  credits: number;
+  duration_days: number;
+  upi_id: string;
+  payee_name: string;
+  upi_uri: string;
+  qr_data_url: string;
+  expires_at: number;
+  expiry_minutes: number;
+};
+type PaymentHistoryItem = {
+  id: string;
+  provider?: string;
+  provider_reference?: string | null;
+  txn_id?: string | null;
+  payer_name?: string | null;
+  amount_inr: number;
+  status: string;
+  user_note?: string | null;
+  created_at: string;
+};
+type VerifySuccessInfo = {
+  plan_name: string;
+  plan_expires_at: string;
+  wallet_balance: number;
+  bonus_added: number;
+  utr: string;
+  txn_id: string;
+  payer_name: string;
+  amount_inr: number;
 };
 type HistoryItem = { slug: string; title: string; query: string; date: string };
 type AuthSessionUser = { id: string; email?: string | null; user_metadata?: Record<string, unknown>; getIdToken?: () => Promise<string> };
@@ -142,6 +185,20 @@ export default function HomePage() {
   const [redeemOk, setRedeemOk] = useState(false);
   const [walletTransactions, setWalletTransactions] = useState<{ id: string; amount_inr: number; balance_after: number; transaction_type: string; description: string; created_at: string }[]>([]);
   const [ledgerLoading, setLedgerLoading] = useState(false);
+
+  const [plans, setPlans] = useState<PlanItem[]>([]);
+  const [plansLoading, setPlansLoading] = useState(false);
+  const [myPayments, setMyPayments] = useState<PaymentHistoryItem[]>([]);
+  const [paymentsLoading, setPaymentsLoading] = useState(false);
+  const [activeOrder, setActiveOrder] = useState<ActivePaymentOrder | null>(null);
+  const [qrBusyPlanId, setQrBusyPlanId] = useState("");
+  const [qrError, setQrError] = useState("");
+  const [remainingSec, setRemainingSec] = useState(0);
+  const [utrInput, setUtrInput] = useState("");
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyError, setVerifyError] = useState("");
+  const [verifySuccess, setVerifySuccess] = useState<VerifySuccessInfo | null>(null);
+  const [copiedField, setCopiedField] = useState<"" | "upi" | "amount">("");
 
   const [supportTickets, setSupportTickets] = useState<{ id: string; subject: string; message: string; status: string; admin_reply: string | null; created_at: string; updated_at: string }[]>([]);
   const [supportSubject, setSupportSubject] = useState("");
@@ -855,6 +912,123 @@ export default function HomePage() {
     setLedgerLoading(false);
   }
 
+  async function loadStoreData() {
+    if (!backend) return;
+    setPlansLoading(true);
+    setPaymentsLoading(true);
+    const { data: { user } } = await backend.auth.getUser();
+    const [plansRes, paymentsRes] = await Promise.all([
+      backend.from("premium_plans").select("id,name,description,price_inr,credits,duration_days").eq("is_active", true).order("price_inr"),
+      user
+        ? backend.from("payment_records").select("id,provider,provider_reference,txn_id,payer_name,amount_inr,status,user_note,created_at").eq("user_id", user.id).order("created_at", { ascending: false }).limit(20)
+        : Promise.resolve({ data: [] as PaymentHistoryItem[] })
+    ]);
+    if (!plansRes.error && plansRes.data) setPlans(plansRes.data as PlanItem[]);
+    if (paymentsRes && paymentsRes.data) setMyPayments(paymentsRes.data as PaymentHistoryItem[]);
+    setPlansLoading(false);
+    setPaymentsLoading(false);
+    void loadWalletLedger();
+  }
+
+  async function startPlanCheckout(planId: string) {
+    if (!backend) { setQrError("Firebase is not configured."); return; }
+    setQrBusyPlanId(planId);
+    setQrError("");
+    setVerifyError("");
+    setVerifySuccess(null);
+    setUtrInput("");
+    try {
+      const { data: { user } } = await backend.auth.getUser();
+      if (!user?.getIdToken) throw new Error("Please sign in again to activate a plan.");
+      const token = await user.getIdToken();
+      const response = await fetch("/api/payments/create-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ planId })
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || !body.order) throw new Error(body.error || "Could not generate UPI QR code.");
+      setActiveOrder(body.order as ActivePaymentOrder);
+      setRemainingSec(Math.max(0, Math.floor((Number(body.order.expires_at) - Date.now()) / 1000)));
+    } catch (err) {
+      setQrError(err instanceof Error ? err.message : "Could not generate payment QR.");
+    } finally {
+      setQrBusyPlanId("");
+    }
+  }
+
+  async function verifyPlanPayment() {
+    if (!backend || !activeOrder || verifyBusy) return;
+    const cleanRef = utrInput.trim().replace(/\s+/g, "");
+    if (cleanRef.length < 6 || cleanRef.length > 80) {
+      setVerifyError("Enter a valid UTR or Transaction ID (6–80 characters).");
+      return;
+    }
+    if (remainingSec <= 0) {
+      setVerifyError("QR code has expired. Generate a new QR code to continue.");
+      return;
+    }
+    setVerifyBusy(true);
+    setVerifyError("");
+    try {
+      const { data: { user } } = await backend.auth.getUser();
+      if (!user?.getIdToken) throw new Error("Please sign in again.");
+      const token = await user.getIdToken();
+      const response = await fetch("/api/payments/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ orderId: activeOrder.id, reference: cleanRef })
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || !body.ok) throw new Error(body.error || "Payment verification failed.");
+      setPlanName(String(body.plan_name || activeOrder.plan_name));
+      setPlanExpires(String(body.plan_expires_at || ""));
+      if (typeof body.wallet_balance === "number") setWalletBalance(body.wallet_balance);
+      setVerifySuccess({
+        plan_name: String(body.plan_name || activeOrder.plan_name),
+        plan_expires_at: String(body.plan_expires_at || ""),
+        wallet_balance: Number(body.wallet_balance || 0),
+        bonus_added: Number(body.bonus_added || 0),
+        utr: String(body.utr || cleanRef),
+        txn_id: String(body.txn_id || ""),
+        payer_name: String(body.payer_name || ""),
+        amount_inr: Number(body.amount_inr || activeOrder.amount_inr)
+      });
+      setActiveOrder(null);
+      setUtrInput("");
+      void loadStoreData();
+    } catch (err) {
+      setVerifyError(err instanceof Error ? err.message : "Could not verify payment.");
+    } finally {
+      setVerifyBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!activeOrder) { setRemainingSec(0); return; }
+    const update = () => {
+      const secs = Math.max(0, Math.floor((activeOrder.expires_at - Date.now()) / 1000));
+      setRemainingSec(secs);
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeOrder]);
+
+  const formatCountdown = (secs: number) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+  };
+
+  const copyCheckoutValue = async (field: "upi" | "amount", value: string) => {
+    try {
+      await navigator.clipboard?.writeText(value);
+      setCopiedField(field);
+      window.setTimeout(() => setCopiedField(""), 1800);
+    } catch {}
+  };
+
   async function loadSupportTickets() {
     if (!backend) return;
     setSupportLoading(true);
@@ -964,9 +1138,13 @@ export default function HomePage() {
 
   const navTo = (label: string) => {
     setPage(label);
-    if (label !== "Store") setStoreShortfall(null);
+    if (label !== "Store") {
+      setStoreShortfall(null);
+      setQrError("");
+      setVerifyError("");
+    }
     if (label === "Support") void loadSupportTickets();
-    if (label === "Store") void loadWalletLedger();
+    if (label === "Store") void loadStoreData();
   };
 
   const PageIcon = selectedTool.icon;
@@ -1227,10 +1405,10 @@ export default function HomePage() {
 
             <section className="premium">
               <div>
-                <h3><Crown size={17} style={{ verticalAlign: "middle", marginRight: 7, color: "#ffd66b" }} /> CyberX Research Suite</h3>
-                <p>Redeem bonus codes, review your wallet ledger, or explore the isolated payment sandbox.</p>
+                <h3><Crown size={17} style={{ verticalAlign: "middle", marginRight: 7, color: "#ffd66b" }} /> CyberX Membership Plans</h3>
+                <p>Choose a plan, scan your instant UPI QR code, and auto-activate with UTR verification.</p>
               </div>
-              <button type="button" className="primary-btn" onClick={() => navTo("Store")}>Open Store</button>
+              <button type="button" className="primary-btn" onClick={() => navTo("Store")}>Activate Plan</button>
             </section>
 
             <div className="section-head">
@@ -1393,7 +1571,7 @@ export default function HomePage() {
                   setStoreShortfall(shortfall);
                   navTo("Store");
                 }}>
-                  Go to Wallet & Redeem <ArrowRight size={15} />
+                  Activate a Plan <ArrowRight size={15} />
                 </button>
               </div>
             )}
@@ -1564,28 +1742,233 @@ export default function HomePage() {
           <div className="store-grid">
             <section className="wallet-hero">
               <div>
-                <span className="eyebrow welcome-eyebrow">AVAILABLE BALANCE</span>
-                <div className="wallet-hero-amount">₹{walletBalance.toFixed(2)}</div>
-                <p>Used automatically when running paid research tools. Failed queries are refunded instantly.</p>
+                <span className="eyebrow welcome-eyebrow">ACTIVE MEMBERSHIP</span>
+                <div className="wallet-hero-amount">{planName}</div>
+                <p>
+                  {planExpires && new Date(planExpires).getTime() > Date.now()
+                    ? `Active until ${new Date(planExpires).toLocaleString()} · Wallet bonus: ₹${walletBalance.toFixed(2)}`
+                    : `Select a plan below to pay via UPI QR and auto-activate instantly · Wallet bonus: ₹${walletBalance.toFixed(2)}`}
+                </p>
               </div>
-              <a href="/payment-demo" className="welcome-cta">
-                <Sparkles size={15} /> Open Payment Sandbox
-              </a>
+              <div className="hero-plan-badge">
+                <Crown size={18} />
+                <span>{planExpires && new Date(planExpires).getTime() > Date.now() ? "ACTIVE PLAN" : "FREE TIER"}</span>
+              </div>
             </section>
 
             {storeShortfall !== null && storeShortfall > 0 && (
               <div className="deposit-alert" role="status">
-                <strong><AlertCircle size={16} /> You need ₹{storeShortfall.toFixed(2)} more to run your selected tool</strong>
-                <p>Redeem a wallet bonus code below, or contact support via the Support Center if you need assistance.</p>
+                <strong><AlertCircle size={16} /> More balance needed (₹{storeShortfall.toFixed(2)} shortfall)</strong>
+                <p>Activate a plan below to get instant wallet bonus credits, or redeem a promo code.</p>
               </div>
             )}
+
+            {verifySuccess && (
+              <section className="plan-success-card" role="status">
+                <div className="plan-success-icon"><CheckCircle2 size={28} /></div>
+                <div>
+                  <h3>Plan Activated Successfully!</h3>
+                  <p>
+                    <strong>{verifySuccess.plan_name}</strong> is now active until{" "}
+                    <b>{new Date(verifySuccess.plan_expires_at).toLocaleString()}</b>.
+                    {verifySuccess.bonus_added > 0 && <> Bonus <b>₹{verifySuccess.bonus_added.toFixed(2)}</b> added to your wallet.</>}
+                  </p>
+                  <div className="plan-receipt-meta">
+                    <span>Paid: <b>₹{verifySuccess.amount_inr.toFixed(2)}</b></span>
+                    <span>UTR: <code>{verifySuccess.utr}</code></span>
+                    {verifySuccess.txn_id && <span>Txn ID: <code>{verifySuccess.txn_id}</code></span>}
+                    {verifySuccess.payer_name && <span>Payer: <b>{verifySuccess.payer_name}</b></span>}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {qrError && (
+              <div className="alert-banner error" role="alert">
+                <AlertCircle size={16} />
+                <span>{qrError}</span>
+              </div>
+            )}
+
+            {activeOrder && (
+              <section className="qr-checkout-panel" aria-live="polite">
+                <div className="qr-checkout-head">
+                  <div>
+                    <span className="eyebrow">INSTANT UPI AUTO-ACTIVATION</span>
+                    <h3><QrCode size={19} /> Pay ₹{activeOrder.amount_inr.toFixed(2)} for {activeOrder.plan_name}</h3>
+                    <small>{activeOrder.duration_days} days validity{activeOrder.credits > 0 ? ` · +₹${activeOrder.credits.toFixed(2)} wallet bonus` : ""}</small>
+                  </div>
+                  <div className={"qr-timer " + (remainingSec <= 60 ? "urgent" : "")}>
+                    <Clock3 size={15} />
+                    <span>{remainingSec > 0 ? formatCountdown(remainingSec) : "EXPIRED"}</span>
+                  </div>
+                </div>
+                <div className="qr-progress-track">
+                  <div
+                    className={"qr-progress-fill " + (remainingSec <= 60 ? "urgent" : "")}
+                    style={{ width: `${Math.max(0, Math.min(100, (remainingSec / Math.max(1, activeOrder.expiry_minutes * 60)) * 100))}%` }}
+                  />
+                </div>
+
+                <div className="qr-checkout-body">
+                  <div className="qr-image-box">
+                    <div className={"qr-frame " + (remainingSec <= 0 ? "expired" : "")}>
+                      <img src={activeOrder.qr_data_url} alt={`UPI QR code for ₹${activeOrder.amount_inr.toFixed(2)}`} />
+                      {remainingSec <= 0 && (
+                        <div className="qr-expired-overlay">
+                          <strong>QR Expired</strong>
+                          <small>Generate a new QR to pay</small>
+                        </div>
+                      )}
+                    </div>
+                    {remainingSec > 0 ? (
+                      <a href={activeOrder.upi_uri} className="secondary-btn upi-open-btn">
+                        <Smartphone size={15} /> Open in UPI App
+                      </a>
+                    ) : (
+                      <button type="button" className="primary-btn" onClick={() => void startPlanCheckout(activeOrder.plan_id)}>
+                        <RefreshCw size={14} /> Generate New QR
+                      </button>
+                    )}
+                    <button type="button" className="text-link" style={{ marginTop: 8 }} onClick={() => { setActiveOrder(null); setVerifyError(""); }}>
+                      Cancel checkout
+                    </button>
+                  </div>
+
+                  <div className="qr-details-box">
+                    <div className="qr-copy-card">
+                      <div>
+                        <small>PAY TO UPI ID</small>
+                        <strong className="mono-input">{activeOrder.upi_id}</strong>
+                      </div>
+                      <button type="button" className="secondary-btn" onClick={() => void copyCheckoutValue("upi", activeOrder.upi_id)}>
+                        {copiedField === "upi" ? <><Check size={13} /> Copied</> : <><Copy size={13} /> Copy</>}
+                      </button>
+                    </div>
+                    <div className="qr-copy-card">
+                      <div>
+                        <small>EXACT AMOUNT</small>
+                        <strong>₹{activeOrder.amount_inr.toFixed(2)}</strong>
+                      </div>
+                      <button type="button" className="secondary-btn" onClick={() => void copyCheckoutValue("amount", activeOrder.amount_inr.toFixed(2))}>
+                        {copiedField === "amount" ? <><Check size={13} /> Copied</> : <><Copy size={13} /> Copy</>}
+                      </button>
+                    </div>
+
+                    <div className="qr-verify-box">
+                      <label className="field-label" style={{ marginTop: 6 }}>Enter UTR / Transaction ID / Payment ID</label>
+                      <input
+                        className="field mono-input"
+                        value={utrInput}
+                        onChange={e => { setUtrInput(e.target.value.replace(/\s+/g, "").slice(0, 80)); setVerifyError(""); }}
+                        placeholder="e.g. 675211859567 or FMPIB7272329700"
+                        maxLength={80}
+                        disabled={remainingSec <= 0 || verifyBusy}
+                        onKeyDown={e => { if (e.key === "Enter") void verifyPlanPayment(); }}
+                      />
+                      <button
+                        type="button"
+                        className="primary-btn qr-verify-btn"
+                        disabled={verifyBusy || remainingSec <= 0 || utrInput.trim().length < 6}
+                        onClick={() => void verifyPlanPayment()}
+                      >
+                        {verifyBusy ? <><span className="btn-spinner" /> Verifying Payment…</> : <><ShieldCheck size={16} /> Verify & Activate Plan</>}
+                      </button>
+                      {verifyError && (
+                        <div className="alert-banner error" role="alert">
+                          <AlertCircle size={16} />
+                          <span>{verifyError}</span>
+                        </div>
+                      )}
+                      <p className="notice" style={{ marginTop: 10, marginBottom: 0 }}>
+                        Pay the exact amount shown above, then enter your UTR or Transaction ID. Each UTR / Transaction ID can only be used once and verifies automatically.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            <section className="content-panel" style={{ maxWidth: "none" }}>
+              <div className="section-head" style={{ marginTop: 0 }}>
+                <h3><Crown size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Choose a Plan to Activate</h3>
+                <button type="button" className="secondary-btn" onClick={() => void loadStoreData()} style={{ padding: "8px 12px", fontSize: 12 }}>
+                  <RefreshCw size={13} /> Refresh
+                </button>
+              </div>
+              {plansLoading ? (
+                <div className="empty"><div className="auth-spinner" /></div>
+              ) : plans.length ? (
+                <div className="plans-grid">
+                  {plans.map(plan => {
+                    const isSelected = activeOrder?.plan_id === plan.id;
+                    const isBusy = qrBusyPlanId === plan.id;
+                    return (
+                      <article className={"plan-card " + (isSelected ? "selected" : "")} key={plan.id}>
+                        <div className="plan-card-head">
+                          <span className="plan-duration">{plan.duration_days} Days</span>
+                          {Number(plan.credits) > 0 && <span className="price-pill free">+₹{Number(plan.credits).toFixed(0)} bonus</span>}
+                        </div>
+                        <h4>{plan.name}</h4>
+                        <div className="plan-price">₹{Number(plan.price_inr).toFixed(2)}</div>
+                        <p>{plan.description || "Instant automated activation via UPI QR verification."}</p>
+                        <button
+                          type="button"
+                          className="primary-btn"
+                          style={{ width: "100%", marginTop: "auto" }}
+                          disabled={Boolean(qrBusyPlanId)}
+                          onClick={() => void startPlanCheckout(plan.id)}
+                        >
+                          {isBusy ? <><span className="btn-spinner" /> Generating QR…</> : <><QrCode size={15} /> {isSelected ? "Regenerate QR" : "Activate Plan"}</>}
+                        </button>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="empty">No plans are currently available. Please check back soon or ask the administrator to add plans.</div>
+              )}
+            </section>
 
             <div className="store-two-col">
               <section className="content-panel" style={{ maxWidth: "none" }}>
                 <div className="section-head" style={{ marginTop: 0 }}>
-                  <h3><Gift size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Redeem a code</h3>
+                  <h3><Clock3 size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />My Plan Payments</h3>
                 </div>
-                <p className="notice" style={{ marginTop: 0 }}>Enter a code shared by the administrator. Each code can be used once per account.</p>
+                {paymentsLoading ? (
+                  <div className="empty"><div className="auth-spinner" /></div>
+                ) : myPayments.length ? (
+                  <div className="ledger-list">
+                    {myPayments.map(item => (
+                      <div className="ledger-row" key={item.id}>
+                        <div className={"ledger-icon " + (item.status === "approved" ? "credit" : "debit")}>
+                          <ShieldCheck size={17} />
+                        </div>
+                        <div className="ledger-main">
+                          <strong>{item.user_note || "Plan activation"}</strong>
+                          <small>
+                            UTR: {item.provider_reference || "—"}
+                            {item.txn_id ? ` · ${item.txn_id}` : ""}
+                            {` · ${new Date(item.created_at).toLocaleString()}`}
+                          </small>
+                        </div>
+                        <div className="ledger-amount">
+                          <span className={item.status === "approved" ? "amt-pos" : ""}>₹{Number(item.amount_inr || 0).toFixed(2)}</span>
+                          <small>{item.status}</small>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="empty">Your verified plan payments will appear here.</div>
+                )}
+              </section>
+
+              <section className="content-panel" style={{ maxWidth: "none" }}>
+                <div className="section-head" style={{ marginTop: 0 }}>
+                  <h3><Gift size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Redeem a Promo Code</h3>
+                </div>
+                <p className="notice" style={{ marginTop: 0 }}>Have a bonus code from the administrator? Redeem it here for instant wallet credits.</p>
                 <label className="field-label">Redeem code</label>
                 <div className="form-row">
                   <input
@@ -1607,57 +1990,7 @@ export default function HomePage() {
                   </div>
                 )}
               </section>
-
-              <section className="content-panel sandbox-card" style={{ maxWidth: "none" }}>
-                <div className="section-head" style={{ marginTop: 0 }}>
-                  <h3><ShieldCheck size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Payment Testing</h3>
-                  <span className="status-pill neutral">Sandbox</span>
-                </div>
-                <p className="notice" style={{ marginTop: 0 }}>
-                  Manual QR uploads and screenshot approvals are disabled in this workspace. Use the isolated sandbox to preview sample plans and test UTR verification states without collecting money.
-                </p>
-                <a href="/payment-demo" className="secondary-btn" style={{ display: "inline-flex", alignItems: "center", gap: 7, marginTop: 12, textDecoration: "none", padding: "11px 16px" }}>
-                  Launch Payment Sandbox <ArrowRight size={15} />
-                </a>
-              </section>
             </div>
-
-            <section className="content-panel" style={{ maxWidth: "none" }}>
-              <div className="section-head" style={{ marginTop: 0 }}>
-                <h3><Clock3 size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Wallet Transaction History</h3>
-                <button type="button" className="secondary-btn" onClick={() => void loadWalletLedger()} style={{ padding: "8px 12px", fontSize: 12 }}>
-                  <RefreshCw size={13} /> Refresh
-                </button>
-              </div>
-              {ledgerLoading ? (
-                <div className="empty"><div className="auth-spinner" /></div>
-              ) : walletTransactions.length ? (
-                <div className="ledger-list">
-                  {walletTransactions.map(item => {
-                    const isCredit = Number(item.amount_inr) >= 0;
-                    return (
-                      <div className="ledger-row" key={item.id}>
-                        <div className={"ledger-icon " + (isCredit ? "credit" : "debit")}>
-                          <Coins size={17} />
-                        </div>
-                        <div className="ledger-main">
-                          <strong>{item.description || item.transaction_type.replaceAll("_", " ")}</strong>
-                          <small>{item.transaction_type.replaceAll("_", " ")} · {new Date(item.created_at).toLocaleString()}</small>
-                        </div>
-                        <div className="ledger-amount">
-                          <span className={isCredit ? "amt-pos" : "amt-neg"}>
-                            {isCredit ? "+" : "−"}₹{Math.abs(Number(item.amount_inr)).toFixed(2)}
-                          </span>
-                          <small>Bal: ₹{Number(item.balance_after).toFixed(2)}</small>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="empty">Your wallet transactions will appear here.</div>
-              )}
-            </section>
           </div>
         )}
 

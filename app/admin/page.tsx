@@ -159,6 +159,17 @@ export default function AdminPage() {
   const [securityMessageType, setSecurityMessageType] = useState<NoticeType>("info");
   const [adminSessionExpiresAt, setAdminSessionExpiresAt] = useState(0);
 
+  const [gatewayConfig, setGatewayConfig] = useState({
+    enabled: true,
+    upi_id: "anandnothing@fam",
+    payee_name: "CyberX OSINT",
+    qr_expiry_minutes: "5",
+    verify_api_url: "https://famgetway.cyberkingapi.workers.dev/api/fampay"
+  });
+  const [gatewaySaving, setGatewaySaving] = useState(false);
+  const [gatewayMessage, setGatewayMessage] = useState("");
+  const [gatewayMessageType, setGatewayMessageType] = useState<NoticeType>("info");
+
   const notify = useCallback((text: string, type: NoticeType = "info") => {
     setMessage(text);
     setMessageType(type);
@@ -385,6 +396,63 @@ export default function AdminPage() {
       setAdminPlans((data || []) as typeof adminPlans);
     });
   }, [isAdmin]);
+
+  useEffect(() => {
+    if (!isAdmin || !authUser?.getIdToken) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const token = await authUser.getIdToken!();
+        const res = await fetch("/api/admin/payment-settings", { headers: { Authorization: "Bearer " + token } });
+        const body = await res.json().catch(() => ({}));
+        if (!alive || !res.ok || !body.config) return;
+        setGatewayConfig({
+          enabled: body.config.enabled !== false,
+          upi_id: String(body.config.upi_id || "anandnothing@fam"),
+          payee_name: String(body.config.payee_name || "CyberX OSINT"),
+          qr_expiry_minutes: String(body.config.qr_expiry_minutes ?? 5),
+          verify_api_url: String(body.config.verify_api_url || "https://famgetway.cyberkingapi.workers.dev/api/fampay")
+        });
+      } catch {}
+    })();
+    return () => { alive = false; };
+  }, [isAdmin, authUser]);
+
+  async function saveGatewaySettings() {
+    if (!authUser?.getIdToken || gatewaySaving) return;
+    setGatewaySaving(true);
+    setGatewayMessage("");
+    try {
+      const token = await authUser.getIdToken();
+      const res = await fetch("/api/admin/payment-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({
+          enabled: gatewayConfig.enabled,
+          upi_id: gatewayConfig.upi_id.trim(),
+          payee_name: gatewayConfig.payee_name.trim(),
+          qr_expiry_minutes: Number(gatewayConfig.qr_expiry_minutes),
+          verify_api_url: gatewayConfig.verify_api_url.trim()
+        })
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || "Could not save payment gateway settings.");
+      setGatewayConfig({
+        enabled: body.config.enabled !== false,
+        upi_id: String(body.config.upi_id),
+        payee_name: String(body.config.payee_name),
+        qr_expiry_minutes: String(body.config.qr_expiry_minutes),
+        verify_api_url: String(body.config.verify_api_url)
+      });
+      setGatewayMessageType("success");
+      setGatewayMessage("Payment gateway saved! Dynamic QR codes will use " + body.config.upi_id + " and expire in " + body.config.qr_expiry_minutes + " min.");
+    } catch (error) {
+      setGatewayMessageType("error");
+      setGatewayMessage(error instanceof Error ? error.message : "Could not save gateway settings.");
+    } finally {
+      setGatewaySaving(false);
+    }
+  }
 
   useEffect(() => {
     if (!backend || !isAdmin) return;
@@ -1616,12 +1684,12 @@ export default function AdminPage() {
             <div className="admin-record" key={String(row.id)}>
               <div className="admin-record-icon"><CreditCard size={18} /></div>
               <div className="admin-record-main">
-                <strong>{rupees(row.amount_inr)} · {valueText(row.provider)} · {valueText(row.status)}</strong>
-                <small>User: {String(row.user_id || "").slice(0, 14)}… · {row.payment_type === "wallet" ? "Wallet deposit" : "Plan: " + valueText(row.user_note || row.plan_id)}</small>
-                <small>UTR / reference: {valueText(row.provider_reference)} · {dateText(row.created_at)}</small>
-                {Boolean(row.admin_note) && <small>Admin note: {valueText(row.admin_note)}</small>}
+                <strong>{rupees(row.amount_inr)} · {row.provider === "fampay_auto" ? "FamPay Auto-Verified" : valueText(row.provider)} · {valueText(row.status)}</strong>
+                <small>User: {String(row.user_id || "").slice(0, 14)}… · {valueText(row.user_note || row.plan_id)}{Boolean(row.payer_name) ? ` · Payer: ${valueText(row.payer_name)}` : ""}</small>
+                <small className="mono">UTR: {valueText(row.provider_reference)}{Boolean(row.txn_id) ? ` · Txn: ${valueText(row.txn_id)}` : ""} · {dateText(row.created_at)}</small>
+                {Boolean(row.admin_note) && <small>{valueText(row.admin_note)}</small>}
               </div>
-              <span className="admin-tag">Read-only</span>
+              <span className={row.status === "approved" ? "admin-tag" : "admin-user-status"}>{row.provider === "fampay_auto" ? "Auto-Verified" : valueText(row.status)}</span>
             </div>
           ))}
         </div>
@@ -1873,7 +1941,7 @@ export default function AdminPage() {
                   <li><CheckCircle2 /> Admin role verified server-side</li>
                   <li><CheckCircle2 /> 1-hour inactivity & closed-tab expiry active</li>
                   <li><CheckCircle2 /> Firestore security rules & audit logs enabled</li>
-                  <li><CheckCircle2 /> Sandbox-only payment mode active</li>
+                  <li><CheckCircle2 /> UPI Auto-Approval Gateway: {gatewayConfig.enabled ? "Active (" + gatewayConfig.upi_id + ")" : "Disabled"}</li>
                 </ul>
               </div>
             </div>
@@ -2044,11 +2112,45 @@ export default function AdminPage() {
             </section>
 
             <section className="admin-panel" style={{ marginBottom: 18 }}>
-              <div className="admin-panel-head" style={{ paddingLeft: 0, paddingRight: 0, paddingTop: 0 }}>
-                <div><h3><CreditCard size={18} /> Payment Configuration</h3><small>Manual QR upload and manual payment approvals are disabled.</small></div>
-                <span className="admin-tag">Sandbox Mode</span>
+              <div className="admin-panel-head" style={{ paddingLeft: 0, paddingRight: 0, paddingTop: 0, marginBottom: 14 }}>
+                <div>
+                  <h3><CreditCard size={18} /> UPI Auto-Approval Payment Gateway</h3>
+                  <small>Generates dynamic QR codes for each plan and auto-activates plans once UTR / Transaction ID is verified via your API (one-time use anti-replay enabled).</small>
+                </div>
+                <span className={gatewayConfig.enabled ? "admin-tag" : "admin-user-status"}>{gatewayConfig.enabled ? "Active" : "Disabled"}</span>
               </div>
-              <p className="admin-hint" style={{ marginBottom: 0 }}>Use the isolated Payment Sandbox from the User App Store page to test checkout UI and simulated UTR responses without collecting real money.</p>
+              <div className="admin-form-grid">
+                <label>UPI ID (QR Receiver)
+                  <input value={gatewayConfig.upi_id} onChange={e => setGatewayConfig(v => ({ ...v, upi_id: e.target.value }))} placeholder="anandnothing@fam" />
+                </label>
+                <label>Payee Name (shown in UPI app)
+                  <input value={gatewayConfig.payee_name} onChange={e => setGatewayConfig(v => ({ ...v, payee_name: e.target.value }))} placeholder="CyberX OSINT" maxLength={60} />
+                </label>
+                <label>QR Expiry Duration (minutes, 1–60)
+                  <input type="number" min="1" max="60" step="1" value={gatewayConfig.qr_expiry_minutes} onChange={e => setGatewayConfig(v => ({ ...v, qr_expiry_minutes: e.target.value }))} />
+                </label>
+                <label>Verification API Base URL
+                  <input value={gatewayConfig.verify_api_url} onChange={e => setGatewayConfig(v => ({ ...v, verify_api_url: e.target.value }))} placeholder="https://famgetway.cyberkingapi.workers.dev/api/fampay" />
+                </label>
+              </div>
+              <p className="admin-hint">
+                API checks <code>{"?id={}"}</code>, <code>{"?utr={}"}</code>, and <code>{"?transaction={}"}</code> automatically. Once verified, both the UTR and Transaction ID are locked permanently in Firestore so the same payment can never be reused.
+              </p>
+              <div className="admin-form-foot">
+                <label>
+                  <input type="checkbox" checked={gatewayConfig.enabled} onChange={e => setGatewayConfig(v => ({ ...v, enabled: e.target.checked }))} />
+                  Enable online plan auto-activation
+                </label>
+                <button type="button" className="admin-primary" disabled={gatewaySaving} onClick={() => void saveGatewaySettings()}>
+                  <Save size={15} /> {gatewaySaving ? "Saving…" : "Save Gateway Settings"}
+                </button>
+              </div>
+              {gatewayMessage && (
+                <div className={"admin-message " + gatewayMessageType} style={{ marginTop: 12, marginBottom: 0 }}>
+                  {gatewayMessageType === "error" ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
+                  <span>{gatewayMessage}</span>
+                </div>
+              )}
             </section>
           </>
         )}
@@ -2194,8 +2296,9 @@ export default function AdminPage() {
             )}
 
             {section === "payments" && (
-              <div className="admin-warning" style={{ margin: "14px 18px 0" }}>
-                Legacy payment records are read-only for audit reference. Manual approval and deposit bonus controls are disabled.
+              <div className="admin-message info" style={{ margin: "14px 18px 0" }}>
+                <CheckCircle2 size={16} />
+                <span>Payments are auto-verified via your configured FamPay API and each UTR / Transaction ID is permanently locked against reuse.</span>
               </div>
             )}
 
