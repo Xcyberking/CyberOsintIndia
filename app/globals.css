@@ -103,6 +103,7 @@
 .alert-banner svg{flex:none;margin-top:1px}
 .alert-banner.error{background:#fff1f2;border:1px solid #fecdd3;color:#be123c}
 .alert-banner.success{background:#ecfdf5;border:1px solid #a7f3d0;color:#047857}
+.alert-banner.warn{background:#fffbeb;border:1px solid #fcd34d;color:#b45309}
 .alert-banner.info{background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8}
 
 .nav-admin-link{text-decoration:none}

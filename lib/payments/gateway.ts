@@ -27,7 +27,7 @@ export function normalizePaymentRef(value: unknown): string {
 }
 
 export function isValidPaymentRef(value: string): boolean {
-  return /^[a-zA-Z0-9._-]{6,80}$/.test(value);
+  return /^[a-zA-Z0-9._\-/:]{3,100}$/.test(value);
 }
 
 export function isValidUpiId(value: string): boolean {
@@ -110,7 +110,7 @@ export type VerifiedFamPayMatch = {
   date: string;
   time: string;
   payment: string;
-  matchedParam: "id" | "utr" | "transaction";
+  matchedParam: "id";
 };
 
 type FamPayResultItem = {
@@ -129,76 +129,87 @@ type FamPayResponse = {
   results?: unknown;
 };
 
+function parseMoney(value: unknown): number {
+  const cleaned = String(value ?? "").replace(/[^0-9.]/g, "");
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
+}
+
 export async function verifyWithFamPayApi(
   baseUrl: string,
   reference: string
 ): Promise<{ found: true; match: VerifiedFamPayMatch } | { found: false; reason: string }> {
   const safeBase = safeVerifyApiBase(baseUrl);
-  const normalizedTarget = reference.trim().toUpperCase();
-  const paramsToTry: ("id" | "utr" | "transaction")[] = ["id", "utr", "transaction"];
-  let lastError = "";
-  let sawAnyResponse = false;
+  const cleanRef = normalizePaymentRef(reference);
+  const normalizedTarget = cleanRef.toUpperCase();
+  const url = `${safeBase}?id=${encodeURIComponent(cleanRef)}`;
 
-  for (const param of paramsToTry) {
-    try {
-      const url = `${safeBase}?${param}=${encodeURIComponent(reference)}`;
-      const response = await fetch(url, {
-        method: "GET",
-        cache: "no-store",
-        redirect: "error",
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(9000)
-      });
-      if (!response.ok) {
-        lastError = `Verification gateway returned HTTP ${response.status}.`;
-        continue;
-      }
-      const data = (await response.json().catch(() => null)) as FamPayResponse | null;
-      if (!data || typeof data !== "object") {
-        lastError = "Verification gateway returned an invalid response.";
-        continue;
-      }
-      sawAnyResponse = true;
-      if (data.found !== true || !Array.isArray(data.results) || data.results.length === 0) {
-        continue;
-      }
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      cache: "no-store",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "CyberX-OSINT-PaymentVerifier/1.0"
+      },
+      signal: AbortSignal.timeout(10000)
+    });
 
-      const items = data.results as FamPayResultItem[];
-      const match = items.find(item => {
-        const statusOk = String(item?.payment || "").trim().toLowerCase() === "success";
-        if (!statusOk) return false;
-        const utrVal = normalizePaymentRef(item.utr).toUpperCase();
-        const txnVal = normalizePaymentRef(item.txn_id).toUpperCase();
-        const queryVal = normalizePaymentRef(data.query).toUpperCase();
-        return utrVal === normalizedTarget || txnVal === normalizedTarget || (queryVal === normalizedTarget && Boolean(utrVal || txnVal));
-      });
-
-      if (match) {
-        const paid = Math.round(Number(match.money) * 100) / 100;
-        if (!Number.isFinite(paid) || paid <= 0) {
-          return { found: false, reason: "Payment amount returned by gateway is invalid." };
-        }
-        return {
-          found: true,
-          match: {
-            money: paid,
-            name: String(match.name || "").trim(),
-            txn_id: normalizePaymentRef(match.txn_id),
-            utr: normalizePaymentRef(match.utr),
-            date: String(match.date || "").trim(),
-            time: String(match.time || "").trim(),
-            payment: String(match.payment || "Success").trim(),
-            matchedParam: param
-          }
-        };
-      }
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : "Network error while contacting payment gateway.";
+    if (!response.ok) {
+      return { found: false, reason: `Payment check failed (gateway HTTP ${response.status}). Please try again.` };
     }
-  }
 
-  if (!sawAnyResponse && lastError) {
-    return { found: false, reason: lastError };
+    const data = (await response.json().catch(() => null)) as FamPayResponse | null;
+    if (!data || typeof data !== "object") {
+      return { found: false, reason: "Payment verification gateway returned an invalid response." };
+    }
+
+    if (data.found !== true || !Array.isArray(data.results) || data.results.length === 0) {
+      return { found: false, reason: "Payment failed or not found! Check your UTR / Transaction ID and try again." };
+    }
+
+    const items = data.results as FamPayResultItem[];
+    const matchingItems = items.filter(item => {
+      if (!item || typeof item !== "object") return false;
+      const utrVal = normalizePaymentRef(item.utr).toUpperCase();
+      const txnVal = normalizePaymentRef(item.txn_id).toUpperCase();
+      const queryVal = normalizePaymentRef(data.query).toUpperCase();
+      return utrVal === normalizedTarget || txnVal === normalizedTarget || queryVal === normalizedTarget;
+    });
+
+    const candidates = matchingItems.length > 0 ? matchingItems : items;
+    const successItem = candidates.find(item => String(item?.payment || "").trim().toLowerCase() === "success");
+
+    if (!successItem) {
+      const statusLabel = String(candidates[0]?.payment || "Failed").trim();
+      return { found: false, reason: `Payment Failed! Status returned by gateway: ${statusLabel}.` };
+    }
+
+    const paid = parseMoney(successItem.money);
+    if (!Number.isFinite(paid) || paid <= 0) {
+      return { found: false, reason: "Payment amount returned by gateway is invalid." };
+    }
+
+    return {
+      found: true,
+      match: {
+        money: paid,
+        name: String(successItem.name || "").trim(),
+        txn_id: normalizePaymentRef(successItem.txn_id),
+        utr: normalizePaymentRef(successItem.utr),
+        date: String(successItem.date || "").trim(),
+        time: String(successItem.time || "").trim(),
+        payment: String(successItem.payment || "Success").trim(),
+        matchedParam: "id"
+      }
+    };
+  } catch (err) {
+    const isTimeout = err instanceof Error && /timeout|abort/i.test(err.name + " " + err.message);
+    return {
+      found: false,
+      reason: isTimeout
+        ? "Payment gateway timed out. Please wait a few seconds and try again."
+        : (err instanceof Error ? err.message : "Could not reach payment verification gateway.")
+    };
   }
-  return { found: false, reason: "Payment not found or not completed yet. Please check your UTR / Transaction ID and try again." };
 }

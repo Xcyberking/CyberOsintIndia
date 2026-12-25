@@ -2134,7 +2134,7 @@ export default function AdminPage() {
                 </label>
               </div>
               <p className="admin-hint">
-                API checks <code>{"?id={}"}</code>, <code>{"?utr={}"}</code>, and <code>{"?transaction={}"}</code> automatically. Once verified, both the UTR and Transaction ID are locked permanently in Firestore so the same payment can never be reused.
+                API checks <code>{"?id=<UTR_or_TXN_ID>"}</code> directly (matches both UTR and Transaction ID). Shows <b>Success</b>, <b>Failed</b>, or <b>Already Used</b> automatically and permanently locks verified payments in Firestore.
               </p>
               <div className="admin-form-foot">
                 <label>

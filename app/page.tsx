@@ -197,6 +197,7 @@ export default function HomePage() {
   const [utrInput, setUtrInput] = useState("");
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [verifyError, setVerifyError] = useState("");
+  const [verifyStatus, setVerifyStatus] = useState<"" | "failed" | "already_used">("");
   const [verifySuccess, setVerifySuccess] = useState<VerifySuccessInfo | null>(null);
   const [copiedField, setCopiedField] = useState<"" | "upi" | "amount">("");
 
@@ -935,6 +936,7 @@ export default function HomePage() {
     setQrBusyPlanId(planId);
     setQrError("");
     setVerifyError("");
+    setVerifyStatus("");
     setVerifySuccess(null);
     setUtrInput("");
     try {
@@ -960,16 +962,19 @@ export default function HomePage() {
   async function verifyPlanPayment() {
     if (!backend || !activeOrder || verifyBusy) return;
     const cleanRef = utrInput.trim().replace(/\s+/g, "");
-    if (cleanRef.length < 6 || cleanRef.length > 80) {
-      setVerifyError("Enter a valid UTR or Transaction ID (6–80 characters).");
+    if (!cleanRef) {
+      setVerifyStatus("failed");
+      setVerifyError("Enter your UTR, Transaction ID, or Payment ID first.");
       return;
     }
     if (remainingSec <= 0) {
-      setVerifyError("QR code has expired. Generate a new QR code to continue.");
+      setVerifyStatus("failed");
+      setVerifyError("QR code expired! Generate a new QR code to continue.");
       return;
     }
     setVerifyBusy(true);
     setVerifyError("");
+    setVerifyStatus("");
     try {
       const { data: { user } } = await backend.auth.getUser();
       if (!user?.getIdToken) throw new Error("Please sign in again.");
@@ -980,10 +985,16 @@ export default function HomePage() {
         body: JSON.stringify({ orderId: activeOrder.id, reference: cleanRef })
       });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok || !body.ok) throw new Error(body.error || "Payment verification failed.");
+      if (!response.ok || !body.ok) {
+        const st = body.status === "already_used" || response.status === 409 ? "already_used" : "failed";
+        setVerifyStatus(st);
+        setVerifyError(String(body.error || (st === "already_used" ? "Already Used! This payment ID has already been used." : "Payment Failed! Verification did not succeed.")));
+        return;
+      }
       setPlanName(String(body.plan_name || activeOrder.plan_name));
       setPlanExpires(String(body.plan_expires_at || ""));
       if (typeof body.wallet_balance === "number") setWalletBalance(body.wallet_balance);
+      setVerifyStatus("");
       setVerifySuccess({
         plan_name: String(body.plan_name || activeOrder.plan_name),
         plan_expires_at: String(body.plan_expires_at || ""),
@@ -998,7 +1009,8 @@ export default function HomePage() {
       setUtrInput("");
       void loadStoreData();
     } catch (err) {
-      setVerifyError(err instanceof Error ? err.message : "Could not verify payment.");
+      setVerifyStatus("failed");
+      setVerifyError(err instanceof Error ? err.message : "Payment Failed! Could not verify payment.");
     } finally {
       setVerifyBusy(false);
     }
@@ -1860,24 +1872,29 @@ export default function HomePage() {
                       <input
                         className="field mono-input"
                         value={utrInput}
-                        onChange={e => { setUtrInput(e.target.value.replace(/\s+/g, "").slice(0, 80)); setVerifyError(""); }}
+                        onChange={e => { setUtrInput(e.target.value.replace(/\s+/g, "").slice(0, 100)); setVerifyError(""); setVerifyStatus(""); }}
                         placeholder="e.g. 675211859567 or FMPIB7272329700"
-                        maxLength={80}
+                        maxLength={100}
                         disabled={remainingSec <= 0 || verifyBusy}
                         onKeyDown={e => { if (e.key === "Enter") void verifyPlanPayment(); }}
                       />
                       <button
                         type="button"
                         className="primary-btn qr-verify-btn"
-                        disabled={verifyBusy || remainingSec <= 0 || utrInput.trim().length < 6}
+                        disabled={verifyBusy || remainingSec <= 0 || !utrInput.trim()}
                         onClick={() => void verifyPlanPayment()}
                       >
                         {verifyBusy ? <><span className="btn-spinner" /> Verifying Payment…</> : <><ShieldCheck size={16} /> Verify & Activate Plan</>}
                       </button>
                       {verifyError && (
-                        <div className="alert-banner error" role="alert">
+                        <div className={verifyStatus === "already_used" ? "alert-banner warn" : "alert-banner error"} role="alert">
                           <AlertCircle size={16} />
-                          <span>{verifyError}</span>
+                          <div>
+                            <strong style={{ display: "block", marginBottom: 2 }}>
+                              {verifyStatus === "already_used" ? "Already Used!" : "Payment Failed!"}
+                            </strong>
+                            <span>{verifyError}</span>
+                          </div>
                         </div>
                       )}
                       <p className="notice" style={{ marginTop: 10, marginBottom: 0 }}>
