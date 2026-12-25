@@ -2,12 +2,15 @@ import { NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebase/admin";
 import { supabaseRest } from "@/lib/supabase/rest";
 import { getToolRequiredTier, inferTierFromPlanName } from "@/lib/plans";
+import { ensureFestivalOffer } from "@/lib/ai/auto-offer";
 
 export const runtime = "nodejs";
 
 export async function GET() {
   try {
     const db = adminDb();
+    // Auto-publish today's festival offer (50%/60% off) once per year if scheduled.
+    await ensureFestivalOffer(db).catch(() => {});
     const [plansSnap, offersSnap, toolsRes] = await Promise.all([
       db.collection("premium_plans").where("is_active", "==", true).get(),
       db.collection("offers").where("active", "==", true).get(),

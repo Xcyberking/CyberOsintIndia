@@ -7,7 +7,7 @@ import {
   ChevronRight, CreditCard, Crown, Eye, EyeOff, FileClock, Gift, Globe2,
   IndianRupee, LayoutDashboard, Link2, LockKeyhole, LogOut, Megaphone, Menu,
   Pencil, Plus, RefreshCw, Save, Search, Send, Settings, Shield, ShieldCheck,
-  Ticket, Trash2, TrendingUp, UserCircle, Users, Wrench, X, Zap
+  Sparkles, Ticket, Trash2, TrendingUp, UserCircle, Users, Wrench, X, Zap
 } from "lucide-react";
 import {
   getToolRequiredTier, inferTierFromPlanName, isPlanCurrentlyActive,
@@ -33,7 +33,7 @@ type ConfirmState = {
 };
 type SectionKey =
   | "dashboard" | "analytics" | "users" | "tools" | "plans" | "offers"
-  | "payments" | "support" | "announcements" | "logs" | "profile" | "settings";
+  | "payments" | "support" | "announcements" | "logs" | "ai" | "profile" | "settings";
 type Section = { key: SectionKey; label: string; table?: string; description: string; icon: typeof Shield };
 
 const sections: Section[] = [
@@ -48,6 +48,7 @@ const sections: Section[] = [
   { key: "announcements", label: "Announcements", table: "announcements", description: "Broadcast service notices to the user Notification Bell", icon: Megaphone },
   { key: "logs", label: "Activity Log", table: "admin_audit_logs", description: "Audit trail of administrator actions", icon: FileClock },
   { key: "profile", label: "My Profile", description: "Update your administrator identity, avatar and password", icon: UserCircle },
+  { key: "ai", label: "AI Assistant", description: "Configure Aria (Kilo AI), auto festival 50%/60% offers & calendar", icon: Sparkles },
   { key: "settings", label: "Settings", table: "site_settings", description: "UPI auto-approval gateway, Telegram 2FA and site config", icon: Settings }
 ];
 
@@ -189,6 +190,21 @@ export default function AdminPage() {
   const [gatewayMessage, setGatewayMessage] = useState("");
   const [gatewayMessageType, setGatewayMessageType] = useState<NoticeType>("info");
 
+  // AI Assistant & Festival Auto-Offers state
+  const [aiConfig, setAiConfig] = useState({
+    enabled: true,
+    auto_festival_offers: true,
+    default_discount_percent: 50,
+    assistant_name: "Aria",
+    model: "upstage/solar-mini-4-5-free"
+  });
+  const [aiActiveFestival, setAiActiveFestival] = useState<{ name: string; emoji: string; date: string; defaultDiscount: number } | null>(null);
+  const [aiUpcomingFestivals, setAiUpcomingFestivals] = useState<Array<{ slug: string; name: string; emoji: string; date: string; defaultDiscount: number }>>([]);
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiRunningOffer, setAiRunningOffer] = useState(false);
+  const [aiMessage, setAiMessage] = useState("");
+  const [aiMessageType, setAiMessageType] = useState<NoticeType>("info");
+
   const notify = useCallback((text: string, type: NoticeType = "info") => {
     setMessage(text);
     setMessageType(type);
@@ -304,36 +320,33 @@ export default function AdminPage() {
     return () => window.clearTimeout(timer);
   }, [isAdmin, adminSessionExpiresAt]);
 
-  // 1-hour inactivity and closed-tab expiry.
+  // 7-hour admin session expiry (stays signed in unless manually logged out or 7 hours pass).
   useEffect(() => {
     if (!isAdmin || !authUser?.id) return;
-    const key = "cyberx-admin-last-active:" + authUser.id;
-    const maxAge = 60 * 60 * 1000;
-    let timer = 0;
-    const clear = () => { if (timer) window.clearTimeout(timer); };
-    const expire = () => { localStorage.removeItem(key); void logout(); };
-    const arm = () => {
-      clear();
-      const last = Number(localStorage.getItem(key) || 0);
-      const remaining = maxAge - (Date.now() - last);
-      if (!last || remaining <= 0) { expire(); return; }
-      timer = window.setTimeout(expire, remaining);
+    const key = "cyberx-admin-login-at:" + authUser.id;
+    const maxAge = 7 * 60 * 60 * 1000;
+    let loginAt = Number(localStorage.getItem(key) || 0);
+    if (!loginAt) {
+      loginAt = Date.now();
+      localStorage.setItem(key, String(loginAt));
+    }
+    const check = () => {
+      const stored = Number(localStorage.getItem(key) || loginAt);
+      if (Date.now() - stored >= maxAge) {
+        localStorage.removeItem(key);
+        void logout();
+      }
     };
-    const touch = () => { localStorage.setItem(key, String(Date.now())); arm(); };
-    const onPageHide = () => { localStorage.setItem(key, String(Date.now())); clear(); };
-    const onVisibility = () => { if (document.visibilityState === "visible") arm(); };
-    const previous = Number(localStorage.getItem(key) || 0);
-    if (previous && Date.now() - previous >= maxAge) { expire(); return; }
-    touch();
-    const events = ["pointerdown", "keydown", "touchstart", "click", "scroll"];
-    events.forEach(event => window.addEventListener(event, touch, { passive: true }));
-    window.addEventListener("pagehide", onPageHide);
-    document.addEventListener("visibilitychange", onVisibility);
+    check();
+    const remaining = Math.max(0, maxAge - (Date.now() - loginAt));
+    const timer = window.setTimeout(check, Math.min(remaining, 2147483000));
+    const interval = window.setInterval(check, 60 * 1000);
+    const onVisible = () => { if (document.visibilityState === "visible") check(); };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
-      clear();
-      events.forEach(event => window.removeEventListener(event, touch));
-      window.removeEventListener("pagehide", onPageHide);
-      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [isAdmin, authUser?.id]);
 
@@ -501,7 +514,7 @@ export default function AdminPage() {
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || "OTP verification failed.");
       otpStartRef.current = false; setOtpPending(false); setOtpChallenge(""); setOtpCode("");
-      notify("Telegram verified! Admin session active for 1 hour.", "success");
+      notify("Telegram verified! Admin session active for 7 hours.", "success");
       await verify();
     } catch (error) {
       notify(error instanceof Error ? error.message : "OTP verification failed.", "error");
@@ -567,6 +580,65 @@ export default function AdminPage() {
     } catch (error) {
       setSecurityMessageType("error"); setSecurityMessage(error instanceof Error ? error.message : "Failed.");
     } finally { setSecuritySaving(false); }
+  }
+
+  useEffect(() => {
+    if (!isAdmin || !authUser?.getIdToken) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const token = await authUser.getIdToken!();
+        const res = await fetch("/api/admin/ai-settings", { headers: { Authorization: "Bearer " + token } });
+        const body = await res.json().catch(() => ({}));
+        if (!alive || !res.ok) return;
+        if (body.settings) setAiConfig(body.settings);
+        setAiActiveFestival(body.activeFestival || null);
+        if (Array.isArray(body.upcomingFestivals)) setAiUpcomingFestivals(body.upcomingFestivals);
+      } catch {}
+    })();
+    return () => { alive = false; };
+  }, [isAdmin, authUser]);
+
+  async function saveAiSettings() {
+    if (!authUser?.getIdToken || aiSaving) return;
+    setAiSaving(true); setAiMessage("");
+    try {
+      const token = await authUser.getIdToken();
+      const res = await fetch("/api/admin/ai-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify(aiConfig)
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || "Could not save AI settings.");
+      setAiMessageType("success");
+      setAiMessage("AI assistant & auto-offer settings saved!");
+    } catch (err) {
+      setAiMessageType("error");
+      setAiMessage(err instanceof Error ? err.message : "Failed.");
+    } finally { setAiSaving(false); }
+  }
+
+  async function runFestivalOfferNow(discount: 50 | 60) {
+    if (!authUser?.getIdToken || aiRunningOffer) return;
+    setAiRunningOffer(true); setAiMessage("");
+    try {
+      const token = await authUser.getIdToken();
+      const res = await fetch("/api/admin/ai-settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ action: "run_festival_now", discount })
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || "Could not generate festival offer.");
+      setAiMessageType("success");
+      setAiMessage(`AI published ${discount}% OFF festival offer to Home, Store & all users' Notifications!`);
+      await loadOffers();
+      await loadDashboardMetrics();
+    } catch (err) {
+      setAiMessageType("error");
+      setAiMessage(err instanceof Error ? err.message : "Failed.");
+    } finally { setAiRunningOffer(false); }
   }
 
   async function saveGatewaySettings() {
@@ -1100,7 +1172,7 @@ export default function AdminPage() {
     { title: "OVERVIEW", keys: ["dashboard", "analytics"] as SectionKey[] },
     { title: "MANAGEMENT", keys: ["users", "tools", "plans", "offers", "payments"] as SectionKey[] },
     { title: "OPERATIONS", keys: ["support", "announcements", "logs"] as SectionKey[] },
-    { title: "SYSTEM", keys: ["profile", "settings"] as SectionKey[] }
+    { title: "SYSTEM", keys: ["ai", "profile", "settings"] as SectionKey[] }
   ];
 
   const renderRows = () => {
@@ -1527,7 +1599,7 @@ export default function AdminPage() {
                   <li><CheckCircle2 /> UPI Receiver: <b>{gatewayConfig.upi_id}</b> ({gatewayConfig.qr_expiry_minutes}m expiry)</li>
                   <li><CheckCircle2 /> Anti-replay UTR lock active (one-time use)</li>
                   <li><CheckCircle2 /> Plan-tier tool gating enforced server-side</li>
-                  <li><CheckCircle2 /> 1-hour inactivity & closed-tab auto-logout</li>
+                  <li><CheckCircle2 /> 7-hour admin session (users: 24-hour session)</li>
                 </ul>
               </div>
             </div>
@@ -1723,6 +1795,86 @@ export default function AdminPage() {
               </div>
             </section>
           </div>
+        )}
+
+        {section === "ai" && (
+          <>
+            <section className="admin-panel">
+              <div className="admin-panel-head" style={{ paddingLeft: 0, paddingRight: 0, paddingTop: 0, marginBottom: 14 }}>
+                <div>
+                  <h3><Sparkles size={18} /> AI Support & Auto Festival Offer Engine</h3>
+                  <small>Powered by Kilo AI Gateway ({aiConfig.model}). Supports live voice call + chat + automatic 50%/60% festival offers.</small>
+                </div>
+                <span className={aiConfig.enabled ? "admin-tag" : "admin-user-status"}>{aiConfig.enabled ? "Online" : "Paused"}</span>
+              </div>
+              <div className="admin-sec-status" style={{ marginBottom: 14 }}>
+                <span className="admin-chip ok"><CheckCircle2 size={13} /> Model: {aiConfig.model}</span>
+                <span className={"admin-chip " + (aiActiveFestival ? "ok" : "off")}>
+                  {aiActiveFestival ? `${aiActiveFestival.emoji} Today: ${aiActiveFestival.name}` : "No festival today"}
+                </span>
+              </div>
+              <div className="admin-form-grid">
+                <label>Assistant Name<input value={aiConfig.assistant_name} onChange={e => setAiConfig(v => ({ ...v, assistant_name: e.target.value }))} placeholder="Aria" maxLength={32} /></label>
+                <label>Default Festival Discount
+                  <select value={aiConfig.default_discount_percent} onChange={e => setAiConfig(v => ({ ...v, default_discount_percent: Number(e.target.value) === 60 ? 60 : 50 }))}>
+                    <option value={50}>50% OFF</option>
+                    <option value={60}>60% OFF</option>
+                  </select>
+                </label>
+                <label>AI Model<input value={aiConfig.model} onChange={e => setAiConfig(v => ({ ...v, model: e.target.value }))} placeholder="upstage/solar-mini-4-5-free" /></label>
+              </div>
+              <div className="admin-form-foot">
+                <div className="admin-btn-row">
+                  <label><input type="checkbox" checked={aiConfig.enabled} onChange={e => setAiConfig(v => ({ ...v, enabled: e.target.checked }))} /> Enable AI Support Chat & Call</label>
+                  <label><input type="checkbox" checked={aiConfig.auto_festival_offers} onChange={e => setAiConfig(v => ({ ...v, auto_festival_offers: e.target.checked }))} /> Auto-publish festival offers</label>
+                </div>
+                <button type="button" className="admin-primary" disabled={aiSaving} onClick={() => void saveAiSettings()}>
+                  <Save size={14} /> {aiSaving ? "Saving…" : "Save AI Settings"}
+                </button>
+              </div>
+              {aiMessage && (
+                <div className={"admin-message " + aiMessageType} style={{ marginTop: 12, marginBottom: 0 }}>
+                  {aiMessageType === "error" ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
+                  <span>{aiMessage}</span>
+                </div>
+              )}
+            </section>
+
+            <section className="admin-panel">
+              <h3><Gift size={18} /> Instant AI Festival Offer Launcher</h3>
+              <p className="admin-hint" style={{ marginTop: 0, marginBottom: 14 }}>
+                AI automatically creates a one-time buyable offer on festival days. You can also launch a festival deal right now with one click:
+              </p>
+              <div className="admin-btn-row">
+                <button type="button" className="admin-primary" disabled={aiRunningOffer} onClick={() => void runFestivalOfferNow(50)}>
+                  <Sparkles size={14} /> {aiRunningOffer ? "Publishing…" : "Publish 50% OFF Offer Now"}
+                </button>
+                <button type="button" className="admin-primary" disabled={aiRunningOffer} onClick={() => void runFestivalOfferNow(60)}>
+                  <Zap size={14} /> {aiRunningOffer ? "Publishing…" : "Publish 60% OFF Offer Now"}
+                </button>
+              </div>
+            </section>
+
+            <section className="admin-panel admin-data-panel">
+              <div className="admin-panel-head">
+                <div><h3>Upcoming Festival Calendar</h3><small>AI automatically publishes a one-time offer on these dates (IST)</small></div>
+              </div>
+              <div className="admin-table-wrap">
+                <table>
+                  <thead><tr><th>Date</th><th>Festival</th><th>Auto Discount</th></tr></thead>
+                  <tbody>
+                    {aiUpcomingFestivals.map(f => (
+                      <tr key={f.slug + f.date}>
+                        <td className="mono">{f.date}</td>
+                        <td>{f.emoji} {f.name}</td>
+                        <td><span className="tier-pill premium">{f.defaultDiscount}% OFF</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
         )}
 
         {section === "settings" && (

@@ -358,3 +358,105 @@ textarea.field{font-family:inherit;resize:vertical}
 .offer-plan-card.claimed{opacity:.78;border-color:#a7f3d0;background:linear-gradient(160deg,#ffffff 0%,#f0fdf4 100%)}
 .offer-price-row{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .offer-mrp{color:#94a3b8;font-size:15px;font-weight:600;text-decoration:line-through;font-variant-numeric:tabular-nums}
+
+/* ---------- AI Anime Girl Support Studio ("Aria") ---------- */
+.aria-studio{display:grid;grid-template-columns:320px minmax(0,1fr);gap:18px;background:#fff;border:1.5px solid #d7e5fb;border-radius:24px;padding:18px;box-shadow:0 20px 52px rgba(11,60,145,.12);color:#0f2447}
+.aria-left-pane{display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px 14px;border-radius:20px;background:linear-gradient(165deg,#f5f8ff 0%,#ebf2ff 55%,#f3e8ff 100%);border:1px solid #d8e5fb;position:relative;overflow:hidden}
+.aria-header-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;background:#fff;border:1px solid #c7dcff;color:#0b63f6;font:800 10.5px 'Space Grotesk',sans-serif;letter-spacing:.35px;box-shadow:0 4px 12px rgba(11,99,246,.08)}
+
+.aria-stage{position:relative;width:236px;height:282px;display:grid;place-items:center}
+.aria-aura-ring{position:absolute;inset:8px;border-radius:28px;border:2px solid rgba(11,99,246,.22);pointer-events:none;transition:opacity .25s,transform .25s}
+.aria-stage.speaking .aria-aura-ring.ring-1{animation:ariaRipple 1.4s ease-out infinite;border-color:rgba(139,92,246,.55)}
+.aria-stage.speaking .aria-aura-ring.ring-2{animation:ariaRipple 1.4s ease-out .55s infinite;border-color:rgba(11,99,246,.45)}
+.aria-stage.listening .aria-aura-ring.ring-1{animation:ariaRipple 1.8s ease-out infinite;border-color:rgba(16,185,129,.55)}
+.aria-stage.thinking .aria-aura-ring.ring-1{border-color:rgba(14,165,233,.5);animation:ariaPulseGlow 1.1s ease-in-out infinite}
+@keyframes ariaRipple{0%{transform:scale(.96);opacity:.85}100%{transform:scale(1.1);opacity:0}}
+@keyframes ariaPulseGlow{0%,100%{opacity:.35;transform:scale(.98)}50%{opacity:.95;transform:scale(1.03)}}
+
+.aria-portrait-window{position:relative;width:220px;height:262px;border-radius:24px;overflow:hidden;border:3px solid #fff;box-shadow:0 16px 36px rgba(12,46,110,.22);background:#fff}
+.aria-motion-canvas{position:relative;width:100%;aspect-ratio:736 / 1308;transform-origin:50% 42%;margin-top:-12%;animation:ariaBreathe 4.2s ease-in-out infinite}
+.aria-motion-canvas img{width:100%;height:100%;display:block;user-select:none}
+.aria-motion-canvas.speaking{animation:ariaTalkBob .52s ease-in-out infinite alternate}
+.aria-motion-canvas.listening{animation:ariaListenTilt 2.4s ease-in-out infinite}
+.aria-motion-canvas.thinking{animation:ariaThinkSway 2.6s ease-in-out infinite}
+
+@keyframes ariaBreathe{0%,100%{transform:translateY(0) scale(1.02) rotate(0deg)}50%{transform:translateY(-4px) scale(1.032) rotate(.45deg)}}
+@keyframes ariaTalkBob{0%{transform:translateY(0) scale(1.03) rotate(-.5deg)}100%{transform:translateY(-5px) scale(1.045) rotate(.7deg)}}
+@keyframes ariaListenTilt{0%,100%{transform:translateY(-1px) scale(1.03) rotate(-1.2deg)}50%{transform:translateY(-3px) scale(1.035) rotate(1deg)}}
+@keyframes ariaThinkSway{0%,100%{transform:translateY(0) scale(1.025) rotate(1.1deg)}50%{transform:translateY(-2px) scale(1.03) rotate(-1deg)}}
+
+/* Animated lip-sync mouth locked to image coordinates */
+.aria-mouth-anchor{position:absolute;left:48.6%;top:44.4%;width:6.4%;aspect-ratio:60/36;transform:translate(-50%,-50%) scaleY(0);opacity:0;pointer-events:none;transition:opacity .12s,transform .12s}
+.aria-mouth-anchor.is-speaking{opacity:.95;animation:ariaLipSync .28s ease-in-out infinite alternate}
+.aria-mouth-svg{width:100%;height:100%;display:block;filter:drop-shadow(0 1px 1px rgba(130,30,60,.25))}
+@keyframes ariaLipSync{0%{transform:translate(-50%,-50%) scaleY(.25) scaleX(.75)}35%{transform:translate(-50%,-50%) scaleY(.88) scaleX(.98)}70%{transform:translate(-50%,-50%) scaleY(.48) scaleX(.85)}100%{transform:translate(-50%,-50%) scaleY(1.08) scaleX(1.02)}}
+
+.aria-cheek-glow{position:absolute;top:41%;width:10%;height:5%;border-radius:50%;background:radial-gradient(circle,rgba(255,115,150,.38),transparent 72%);opacity:0;pointer-events:none;transition:opacity .3s}
+.aria-cheek-glow.left{left:33%}
+.aria-cheek-glow.right{right:35%}
+.aria-cheek-glow.on{opacity:1}
+
+.aria-eq{position:absolute;bottom:0;left:50%;transform:translateX(-50%);display:flex;align-items:flex-end;gap:4px;height:18px;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.92);border:1px solid #d5e5ff;box-shadow:0 4px 12px rgba(11,99,246,.14);opacity:0;transition:opacity .2s}
+.aria-eq.active{opacity:1}
+.aria-eq span{width:3px;height:5px;border-radius:99px;background:linear-gradient(180deg,#8b5cf6,#0b63f6);animation:ariaEqBar .65s ease-in-out infinite alternate}
+.aria-eq span:nth-child(2){animation-delay:.12s}.aria-eq span:nth-child(3){animation-delay:.25s}.aria-eq span:nth-child(4){animation-delay:.08s}.aria-eq span:nth-child(5){animation-delay:.3s}.aria-eq span:nth-child(6){animation-delay:.18s}.aria-eq span:nth-child(7){animation-delay:.04s}
+@keyframes ariaEqBar{0%{height:4px}100%{height:14px}}
+
+.aria-status-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;background:#fff;border:1px solid #d5e5ff;font-size:11.5px;font-weight:700;color:#334e75}
+.aria-status-pill i{width:8px;height:8px;border-radius:50%;background:#10b981}
+.aria-status-pill.speaking{color:#6d28d9;border-color:#ddd6fe;background:#f5f3ff}
+.aria-status-pill.speaking i{background:#8b5cf6;box-shadow:0 0 8px #8b5cf6}
+.aria-status-pill.listening{color:#047857;border-color:#a7f3d0;background:#ecfdf5}
+.aria-status-pill.thinking{color:#1d4ed8;border-color:#bfdbfe;background:#eff6ff}
+.aria-interim{font-size:11.5px;font-style:italic;color:#1d4ed8;text-align:center;background:#fff;padding:6px 10px;border-radius:10px;border:1px solid #dbeafe;width:100%}
+.aria-voice-note{font-size:11px;color:#b45309;background:#fffbeb;border:1px solid #fcd34d;padding:6px 10px;border-radius:10px;text-align:center;width:100%;line-height:1.45}
+
+.aria-call-controls{display:flex;align-items:center;gap:8px;width:100%;justify-content:center;flex-wrap:wrap;margin-top:2px}
+.aria-call-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:13px;padding:11px 16px;font-size:12.5px;font-weight:800;color:#fff;cursor:pointer;flex:1;min-width:130px;box-shadow:0 8px 20px rgba(16,185,129,.28);transition:transform .15s,filter .15s}
+.aria-call-btn.start{background:linear-gradient(135deg,#10b981,#047857)}
+.aria-call-btn.end{background:linear-gradient(135deg,#f43f5e,#be123c);box-shadow:0 8px 20px rgba(225,29,72,.3)}
+.aria-call-btn:hover{transform:translateY(-1px);filter:brightness(1.05)}
+.aria-ctrl-btn{width:40px;height:40px;border-radius:12px;border:1px solid #cbdcf2;background:#fff;color:#1e3a8a;display:grid;place-items:center;cursor:pointer}
+.aria-ctrl-btn.muted{background:#fff1f2;color:#be123c;border-color:#fecdd3}
+
+.aria-chat-pane{display:flex;flex-direction:column;min-width:0;height:520px}
+.aria-chat-top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:12px;border-bottom:1px solid #e4edf8}
+.aria-chat-top strong{display:block;font:700 16px 'Space Grotesk',sans-serif;color:#0f2447}
+.aria-chat-top small{display:block;font-size:11.5px;color:#64748b;margin-top:2px}
+.aria-reset-btn{display:inline-flex;align-items:center;gap:5px;padding:7px 12px;font-size:12px}
+
+.aria-messages{flex:1;overflow-y:auto;padding:14px 4px;display:flex;flex-direction:column;gap:12px}
+.aria-msg-row{display:flex;align-items:flex-end;gap:9px}
+.aria-msg-row.user{justify-content:flex-end}
+.aria-mini-avatar{width:32px;height:32px;flex:none;border-radius:50%;overflow:hidden;border:2px solid #bfdbfe}
+.aria-mini-avatar.speaking{border-color:#8b5cf6;box-shadow:0 0 10px rgba(139,92,246,.5)}
+.aria-mini-avatar img{width:100%;height:100%;object-fit:cover;object-position:center 18%}
+.aria-bubble{max-width:82%;padding:11px 14px;border-radius:16px;font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.aria-bubble.assistant{background:#f1f6ff;border:1px solid #dce8fa;color:#0f2447;border-bottom-left-radius:5px}
+.aria-bubble.user{background:linear-gradient(135deg,#0b63f6,#0744b8);color:#fff;border-bottom-right-radius:5px;box-shadow:0 6px 16px rgba(11,99,246,.22)}
+.aria-bubble p{margin:0}
+.aria-bubble-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:6px;font-size:10px;opacity:.75}
+.aria-bubble-foot button{border:0;background:transparent;color:#0b63f6;font-size:10.5px;font-weight:700;display:inline-flex;align-items:center;gap:4px;cursor:pointer;padding:0}
+.aria-bubble.typing{display:flex;gap:5px;padding:13px 16px}
+.aria-bubble.typing span{width:7px;height:7px;border-radius:50%;background:#60a5fa;animation:ariaTyping 1s infinite ease-in-out}
+.aria-bubble.typing span:nth-child(2){animation-delay:.18s}.aria-bubble.typing span:nth-child(3){animation-delay:.36s}
+@keyframes ariaTyping{0%,80%,100%{transform:translateY(0);opacity:.4}40%{transform:translateY(-5px);opacity:1}}
+
+.aria-quick-row{display:flex;gap:6px;overflow-x:auto;padding:8px 0;scrollbar-width:none}
+.aria-quick-row::-webkit-scrollbar{display:none}
+.aria-quick-chip{flex:none;border:1px solid #cfe0fb;background:#f7faff;color:#1e40af;border-radius:999px;padding:6px 12px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+.aria-quick-chip:hover:not(:disabled){background:#e0ecff;border-color:#0b63f6}
+
+.aria-input-bar{display:flex;align-items:center;gap:8px;padding:6px;border:1.5px solid #cbdcf2;border-radius:15px;background:#f8fbff}
+.aria-input-bar:focus-within{border-color:#0b63f6;background:#fff;box-shadow:0 0 0 3px rgba(11,99,246,.14)}
+.aria-input-bar input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:9px 4px;font-size:13.5px;color:#0f2447}
+.aria-mic-btn{width:38px;height:38px;flex:none;border:0;border-radius:11px;background:#ebf3ff;color:#0b63f6;display:grid;place-items:center;cursor:pointer}
+.aria-mic-btn.listening{background:#dcfce7;color:#047857;animation:ariaPulseGlow 1s infinite}
+.aria-send-btn{padding:10px 14px!important;border-radius:11px!important;display:grid;place-items:center}
+
+@media(max-width:900px){
+  .aria-studio{grid-template-columns:1fr;padding:14px}
+  .aria-chat-pane{height:420px}
+  .aria-stage{width:210px;height:248px}
+  .aria-portrait-window{width:196px;height:230px}
+}

@@ -24,9 +24,9 @@ const decryptSecret=(value:unknown)=>{
   return Buffer.concat([decipher.update(Buffer.from(parts[4],"base64url")),decipher.final()]).toString("utf8");
 };
 const cookieName="cx_admin_verified";
-// A Telegram-verified admin session is an absolute one-hour session.
-const SESSION_MS=60*60*1000;
-const SESSION_SECONDS=60*60;
+// A Telegram-verified admin session lasts 7 hours (unless manually logged out).
+const SESSION_MS=7*60*60*1000;
+const SESSION_SECONDS=7*60*60;
 const OTP_COOLDOWN_MS=30*1000;
 const readToken=(request:Request)=>request.headers.get("cookie")?.split(";").map(x=>x.trim()).find(x=>x.startsWith(cookieName+"="))?.slice(cookieName.length+1)||"";
 const identity=async(request:Request)=>{

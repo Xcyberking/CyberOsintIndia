@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/firebase/compat";
+import AiSupportStudio from "@/components/AiSupportStudio";
 import {
   Activity, AlertCircle, ArrowLeft, ArrowRight, Bell, Check, CheckCircle2, ChevronRight,
   CircleHelp, Clock3, Coins, Compass, Copy, Crown, Database, Download, Edit3, ExternalLink,
@@ -1202,7 +1203,40 @@ export default function HomePage() {
     setConfirmClearHistory(false);
   }
 
+  // User session stays active until manual Logout, with automatic sign-out after 24 hours.
+  useEffect(() => {
+    if (!userId || !backend) return;
+    const key = "cyberx-user-login-at:" + userId;
+    const maxAge = 24 * 60 * 60 * 1000;
+    let loginAt = Number(localStorage.getItem(key) || 0);
+    if (!loginAt) {
+      loginAt = Date.now();
+      localStorage.setItem(key, String(loginAt));
+    }
+    const check = () => {
+      const stored = Number(localStorage.getItem(key) || loginAt);
+      if (Date.now() - stored >= maxAge) {
+        localStorage.removeItem(key);
+        void logout();
+      }
+    };
+    check();
+    const remaining = Math.max(0, maxAge - (Date.now() - loginAt));
+    const timer = window.setTimeout(check, Math.min(remaining, 2147483000));
+    const interval = window.setInterval(check, 60 * 1000);
+    const onVisible = () => { if (document.visibilityState === "visible") check(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [userId]);
+
   async function logout() {
+    if (userId) {
+      try { localStorage.removeItem("cyberx-user-login-at:" + userId); } catch {}
+    }
     if (backend) await backend.auth.signOut();
     setUserEmail("");
     setUserId("");
@@ -1210,9 +1244,13 @@ export default function HomePage() {
     setProfileBio("");
     setAvatarUrl("");
     setWalletBalance(0);
+    setPlanName("Free");
+    setPlanTier("");
+    setPlanExpires("");
+    setClaimedOfferIds([]);
     setRole("user");
     setHistory([]);
-    setPage("Login");
+    setPage("Home");
   }
 
   const copyResultJson = async () => {
@@ -2225,10 +2263,11 @@ export default function HomePage() {
 
         {page === "Support" && (
           <div className="store-grid">
+            <AiSupportStudio />
             <section className="content-panel" style={{ maxWidth: "none" }}>
               <div className="section-head" style={{ marginTop: 0 }}>
-                <h3><CircleHelp size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Contact Support</h3>
-                <span className="status-pill ok">Admin Assistance</span>
+                <h3><CircleHelp size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Human Admin Support Ticket</h3>
+                <span className="status-pill neutral">Optional</span>
               </div>
               <p className="notice" style={{ marginTop: 0 }}>Describe the issue you are facing. Your request is private and only visible to you and the administrator.</p>
               <label className="field-label">Issue subject</label>
