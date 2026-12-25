@@ -3,16 +3,34 @@
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/firebase/compat";
 import {
-  Activity, ArrowLeft, ArrowRight, Bell, CheckCircle2, ChevronRight, Clock3, CircleHelp, CreditCard,
-  Compass, Crown, Database, Globe2, History, Home, KeyRound, LayoutGrid,
-  Link2, LockKeyhole, LogIn, LogOut, Mail, Menu, Moon, Search, Settings,
-  Shield, ShieldCheck, Smartphone, Sparkles, User, UserRoundSearch, Users,
-  Wifi, X, Zap, Image as ImageIcon, Share2, Network, Fingerprint, ExternalLink, Save, Edit3, Github, Chrome, Store, Gift, Coins, Camera, Copy, CalendarDays, Wrench, Instagram, Facebook, Send, MessageCircle
+  Activity, AlertCircle, ArrowLeft, ArrowRight, Bell, Check, CheckCircle2, ChevronRight,
+  CircleHelp, Clock3, Coins, Compass, Copy, Crown, Database, Download, Edit3, ExternalLink,
+  Eye, EyeOff, Facebook, Fingerprint, Gift, Globe2, History, Home, Image as ImageIcon,
+  Instagram, LayoutGrid, Link2, LockKeyhole, LogOut, Mail, MessageCircle, Network, RefreshCw,
+  Save, Search, Send, Settings, Share2, Shield, ShieldCheck, Sparkles, Store, Trash2, User,
+  UserRoundSearch, Users, Wallet, Wifi, Wrench, X
 } from "lucide-react";
 
 type ToolKey = string;
 type ToolInfo = { key: ToolKey; title: string; description: string; icon: typeof Globe2; category: string };
-const tools: ToolInfo[] = [
+type DbTool = {
+  slug: string;
+  name: string;
+  description: string;
+  category: string;
+  enabled: boolean;
+  handler: string;
+  credit_cost: number;
+  price_inr: number;
+  input_label: string;
+  result_note: string;
+  created_at?: string;
+  config?: Record<string, unknown>;
+};
+type HistoryItem = { slug: string; title: string; query: string; date: string };
+type AuthSessionUser = { id: string; email?: string | null; user_metadata?: Record<string, unknown>; getIdToken?: () => Promise<string> };
+
+const BUILTIN_TOOLS: ToolInfo[] = [
   { key: "username", title: "Username Tracker", description: "Build direct links to public profile pages; no private account scraping.", icon: UserRoundSearch, category: "Public profiles" },
   { key: "email", title: "Email Validator", description: "Validate email format and inspect its public mail domain.", icon: Mail, category: "Validation" },
   { key: "ip", title: "IP Lookup", description: "View approximate metadata for a public IP address.", icon: Wifi, category: "Network" },
@@ -23,9 +41,46 @@ const tools: ToolInfo[] = [
   { key: "social", title: "Social Media Analyzer", description: "Open public profile links for a username across platforms.", icon: Share2, category: "Public profiles" },
   { key: "breach", title: "Breach Self-Check", description: "Open an official service to check your own email safely.", icon: Fingerprint, category: "Account safety" }
 ];
-type HistoryItem = { title: string; query: string; date: string };
+
+const TOOL_SLUG: Record<string, string> = {
+  username: "username-tracker",
+  email: "email-validator",
+  ip: "ip-lookup",
+  domain: "domain-lookup",
+  url: "url-safety",
+  dns: "dns-lookup",
+  image: "reverse-image-search",
+  social: "social-media-analyzer",
+  breach: "breach-self-check"
+};
+
+const SLUG_TO_KEY: Record<string, string> = Object.fromEntries(
+  Object.entries(TOOL_SLUG).map(([k, v]) => [v, k])
+);
+
+const ICON_MAP: Record<string, typeof Globe2> = {
+  Globe: Globe2, Globe2, Search, Compass, Mail, Wifi, Network,
+  Shield: ShieldCheck, Image: ImageIcon, Users, User: UserRoundSearch,
+  Database, Link: Link2, Wrench
+};
 
 const backend = createClient();
+
+function isLinkPairList(value: unknown): value is [string, string][] {
+  return Array.isArray(value) && value.length > 0 && value.every(
+    entry => Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && typeof entry[1] === "string" && /^https?:\/\//i.test(entry[1])
+  );
+}
+
+function isDnsRecordGroups(value: unknown): value is { type: string; status?: number; records: { value: string; ttl?: number }[] }[] {
+  return Array.isArray(value) && value.length > 0 && value.every(
+    entry => entry && typeof entry === "object" && typeof (entry as { type?: unknown }).type === "string" && Array.isArray((entry as { records?: unknown }).records)
+  );
+}
+
+function formatPriceBadge(price: number) {
+  return price > 0 ? "₹" + price.toFixed(2) : "FREE";
+}
 
 export default function HomePage() {
   const [page, setPage] = useState("Splash");
@@ -35,127 +90,260 @@ export default function HomePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [needDeposit, setNeedDeposit] = useState<{ required: number; balance: number } | null>(null);
+  const [storeShortfall, setStoreShortfall] = useState<number | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [historySearch, setHistorySearch] = useState("");
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+
+  const [toolSearch, setToolSearch] = useState("");
+  const [toolCategory, setToolCategory] = useState("All");
+
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [userEmail, setUserEmail] = useState("");
   const [userId, setUserId] = useState("");
+
   const [profileName, setProfileName] = useState("");
   const [profileBio, setProfileBio] = useState("");
   const [profileSaving, setProfileSaving] = useState(false);
+  const [avatarUploading, setAvatarUploading] = useState(false);
   const [profileMessage, setProfileMessage] = useState("");
-  const [announcements, setAnnouncements] = useState<{title:string;body:string;created_at:string}[]>([]);
+  const [profileStatus, setProfileStatus] = useState<"success" | "error">("success");
+
+  const [announcements, setAnnouncements] = useState<{ title: string; body: string; created_at: string }[]>([]);
   const [noticeLoading, setNoticeLoading] = useState(false);
+  const [noticeError, setNoticeError] = useState("");
+
   const [authMessage, setAuthMessage] = useState("");
+  const [authStatus, setAuthStatus] = useState<"info" | "error">("error");
   const [authBusy, setAuthBusy] = useState(false);
-  const [mobileMenu, setMobileMenu] = useState(false);
-  const [dbTools,setDbTools]=useState<{slug:string;name:string;description:string;category:string;enabled:boolean;handler:string;credit_cost:number;price_inr:number;input_label:string;result_note:string;created_at?:string;config?:Record<string,unknown>}[]>([]);
-  const [username,setUsername]=useState(""); const [avatarUrl,setAvatarUrl]=useState("");
-  const [credits,setCredits]=useState(0); const [planName,setPlanName]=useState("Free"); const [planExpires,setPlanExpires]=useState("");
-  const [referralCode,setReferralCode]=useState(""); const [referralCount,setReferralCount]=useState(0); const [referralCredits,setReferralCredits]=useState(0);
-  const [referralRewards,setReferralRewards]=useState({signup:3,referred:7,referrer:3});
-  const [referralShareMessage,setReferralShareMessage]=useState("");
-  const [plans,setPlans]=useState<{id:string;name:string;description:string;price_inr:number;credits:number;duration_days:number}[]>([]);
-  const [paymentQr,setPaymentQr]=useState(""); const [paymentInstructions,setPaymentInstructions]=useState(""); const [paymentUpiId,setPaymentUpiId]=useState("");
-  const [walletBalance,setWalletBalance]=useState(0);
-  const [depositAmount,setDepositAmount]=useState("100");
-  const [selectedPlan,setSelectedPlan]=useState(""); const [paymentReference,setPaymentReference]=useState(""); const [paymentProof,setPaymentProof]=useState<File|null>(null);
-  const [storeMessage,setStoreMessage]=useState(""); const [savingPayment,setSavingPayment]=useState(false); const [role,setRole]=useState("user");
-  const [redeemCode,setRedeemCode]=useState(""); const [redeemBusy,setRedeemBusy]=useState(false); const [redeemMessage,setRedeemMessage]=useState("");
-  const [myPayments,setMyPayments]=useState<{id:string;provider_reference:string|null;amount_inr:number;status:string;created_at:string;admin_note:string|null;user_note:string|null;payment_type?:string}[]>([]);
-  const [walletTransactions,setWalletTransactions]=useState<{id:string;amount_inr:number;balance_after:number;transaction_type:string;description:string;created_at:string}[]>([]);
-  const [supportTickets,setSupportTickets]=useState<{id:string;subject:string;message:string;status:string;admin_reply:string|null;created_at:string;updated_at:string}[]>([]);
-  const [supportSubject,setSupportSubject]=useState(""); const [supportMessage,setSupportMessage]=useState("");
-  const [supportNotice,setSupportNotice]=useState(""); const [supportBusy,setSupportBusy]=useState(false);
 
-  const toolSlug: Record<ToolKey,string> = { username:"username-tracker", email:"email-validator", ip:"ip-lookup", domain:"domain-lookup", url:"url-safety", dns:"dns-lookup", image:"reverse-image-search", social:"social-media-analyzer", breach:"breach-self-check" };
-  const iconFor=(name:string)=>({Globe:Globe2,Globe2,Search,Compass:Compass,Mail,Wifi,Network,Shield:ShieldCheck,Image:ImageIcon,Users,User:UserRoundSearch,Database,Link:Link2,Wrench}[name]||Wrench);
-  // Only administrator-created database tools are available to users.
-  // The tools table is loaded newest-first, so new tools appear first everywhere.
-  const enabledDbTools=dbTools.filter(item=>item.enabled);
-  const visibleTools:ToolInfo[]=enabledDbTools.map(item=>{
-    const built=tools.find(t=>toolSlug[t.key]===item.slug);
-    return built?{...built,title:item.name||built.title,description:item.description||built.description,category:item.category||built.category}
-      :{key:item.slug,title:item.name,description:item.description,category:item.category,icon:iconFor(String(item.config?.icon||"Wrench"))};
-  });
-  const selectedTool = useMemo(() => visibleTools.find(item=>item.key===tool)||{key:tool,title:dbTools.find(x=>x.slug===tool)?.name||tool,description:dbTools.find(x=>x.slug===tool)?.description||"Administrator tool",icon:Wrench,category:"Custom"},[tool,visibleTools,dbTools]);
+  const [dbTools, setDbTools] = useState<DbTool[]>([]);
+  const [username, setUsername] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState("");
+  const [planName, setPlanName] = useState("Free");
+  const [planExpires, setPlanExpires] = useState("");
+  const [referralCode, setReferralCode] = useState("");
+  const [referralCount, setReferralCount] = useState(0);
+  const [referralCredits, setReferralCredits] = useState(0);
+  const [referralRewards, setReferralRewards] = useState({ signup: 3, referred: 7, referrer: 3 });
+  const [referralCopied, setReferralCopied] = useState(false);
+  const [referralShareMessage, setReferralShareMessage] = useState("");
 
-  async function hydrateUser(user: { id: string; email?: string | null; user_metadata?: Record<string, unknown> }) {
+  const [walletBalance, setWalletBalance] = useState(0);
+  const [role, setRole] = useState("user");
+  const [redeemCode, setRedeemCode] = useState("");
+  const [redeemBusy, setRedeemBusy] = useState(false);
+  const [redeemMessage, setRedeemMessage] = useState("");
+  const [redeemOk, setRedeemOk] = useState(false);
+  const [walletTransactions, setWalletTransactions] = useState<{ id: string; amount_inr: number; balance_after: number; transaction_type: string; description: string; created_at: string }[]>([]);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
+
+  const [supportTickets, setSupportTickets] = useState<{ id: string; subject: string; message: string; status: string; admin_reply: string | null; created_at: string; updated_at: string }[]>([]);
+  const [supportSubject, setSupportSubject] = useState("");
+  const [supportMessage, setSupportMessage] = useState("");
+  const [supportNotice, setSupportNotice] = useState("");
+  const [supportOk, setSupportOk] = useState(false);
+  const [supportBusy, setSupportBusy] = useState(false);
+  const [supportLoading, setSupportLoading] = useState(false);
+
+  const [copiedJson, setCopiedJson] = useState(false);
+
+  const enabledDbTools = useMemo(() => dbTools.filter(item => item.enabled), [dbTools]);
+
+  const visibleTools: ToolInfo[] = useMemo(() => enabledDbTools.map(item => {
+    const built = BUILTIN_TOOLS.find(t => TOOL_SLUG[t.key] === item.slug);
+    return built
+      ? { ...built, title: item.name || built.title, description: item.description || built.description, category: item.category || built.category }
+      : { key: item.slug, title: item.name, description: item.description, category: item.category || "Research", icon: ICON_MAP[String(item.config?.icon || "Wrench")] || Wrench };
+  }), [enabledDbTools]);
+
+  const toolCategories = useMemo(() => {
+    const unique = Array.from(new Set(visibleTools.map(t => t.category || "General").filter(Boolean)));
+    return ["All", ...unique];
+  }, [visibleTools]);
+
+  const filteredTools = useMemo(() => {
+    const q = toolSearch.trim().toLowerCase();
+    return visibleTools.filter(item => {
+      const catOk = toolCategory === "All" || item.category === toolCategory;
+      const textOk = !q || item.title.toLowerCase().includes(q) || item.description.toLowerCase().includes(q) || item.category.toLowerCase().includes(q);
+      return catOk && textOk;
+    });
+  }, [visibleTools, toolSearch, toolCategory]);
+
+  const getDbTool = (key: string) => dbTools.find(t => t.slug === (TOOL_SLUG[key] || key) || t.slug === key);
+
+  const selectedTool = useMemo(() => {
+    const match = visibleTools.find(item => item.key === tool);
+    if (match) return match;
+    const raw = getDbTool(tool);
+    return {
+      key: tool,
+      title: raw?.name || tool,
+      description: raw?.description || "Administrator tool",
+      icon: Wrench,
+      category: raw?.category || "Custom"
+    };
+  }, [tool, visibleTools, dbTools]);
+
+  const resolveHistoryTitle = (item: HistoryItem) => {
+    const byKey = BUILTIN_TOOLS.find(entry => entry.key === item.slug || TOOL_SLUG[entry.key] === item.slug);
+    if (byKey) {
+      const dbMatch = dbTools.find(t => t.slug === TOOL_SLUG[byKey.key]);
+      return dbMatch?.name || byKey.title;
+    }
+    const dbMatch = dbTools.find(entry => entry.slug === item.slug);
+    return dbMatch?.name || item.title || item.slug;
+  };
+
+  const filteredHistory = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    if (!q) return history;
+    return history.filter(item =>
+      resolveHistoryTitle(item).toLowerCase().includes(q) ||
+      item.query.toLowerCase().includes(q)
+    );
+  }, [history, historySearch, dbTools]);
+
+  async function hydrateUser(user: AuthSessionUser) {
     if (!backend) return;
-    const { data: profile } = await backend.from("profiles").select("status,display_name,bio,username,avatar_url,credits,wallet_balance,role,plan_name,plan_expires_at,referral_code").eq("id", user.id).maybeSingle();
+    const { data: profile } = await backend
+      .from("profiles")
+      .select("status,display_name,bio,username,avatar_url,credits,wallet_balance,role,plan_name,plan_expires_at,referral_code")
+      .eq("id", user.id)
+      .maybeSingle();
+
     if (profile?.status && profile.status !== "active") {
       await backend.auth.signOut();
-      setUserEmail(""); setUserId("");
+      setUserEmail("");
+      setUserId("");
+      setAuthStatus("error");
       setAuthMessage("This account is currently suspended or restricted. Contact the site administrator.");
       return;
     }
+
     setUserId(user.id);
     setUserEmail(user.email || "");
     setProfileName(profile?.display_name || (typeof user.user_metadata?.name === "string" ? user.user_metadata.name : user.email?.split("@")[0]) || "");
-    setProfileBio(profile?.bio || ""); setUsername(profile?.username||""); if(profile?.avatar_url){const {data:av}=await backend.storage.from("cyberx-avatars").createSignedUrl(profile.avatar_url,3600);setAvatarUrl(av?.signedUrl||"");}else setAvatarUrl(""); setCredits(profile?.credits||0); setWalletBalance(Number(profile?.wallet_balance||0)); setRole(profile?.role||"user"); setPlanName(profile?.plan_name||"Free"); setPlanExpires(profile?.plan_expires_at||""); setReferralCode(profile?.referral_code||"");
-    const { data } = await backend.from("search_history").select("tool_slug,input_summary,created_at")
-      .eq("user_id", user.id).order("created_at", { ascending: false }).limit(30);
-    if (data) setHistory(data.map((item: {tool_slug:string;input_summary:string;created_at:string}) => ({
-      title: tools.find((entry) => entry.key === item.tool_slug || toolSlug[entry.key]===item.tool_slug)?.title || dbTools.find(entry=>entry.slug===item.tool_slug)?.name || item.tool_slug,
-      query: item.input_summary,
-      date: new Date(item.created_at).toLocaleString()
-    })));
-    const [{data:claims},{data:transactions}]=await Promise.all([
-      backend.from("referral_claims").select("id,reward,status").eq("referrer_id",user.id),
-      backend.from("credit_transactions").select("delta").eq("user_id",user.id).ilike("reason","%Referral reward%")
+    setProfileBio(profile?.bio || "");
+    setUsername(profile?.username || "");
+    if (profile?.avatar_url) {
+      if (String(profile.avatar_url).startsWith("http")) {
+        setAvatarUrl(String(profile.avatar_url));
+      } else {
+        const { data: av } = await backend.storage.from("cyberx-avatars").createSignedUrl(profile.avatar_url, 3600);
+        setAvatarUrl(av?.signedUrl || "");
+      }
+    } else {
+      setAvatarUrl("");
+    }
+    setWalletBalance(Number(profile?.wallet_balance || 0));
+    setRole(profile?.role || "user");
+    setPlanName(profile?.plan_name || "Free");
+    setPlanExpires(profile?.plan_expires_at || "");
+    setReferralCode(profile?.referral_code || "");
+
+    const { data } = await backend
+      .from("search_history")
+      .select("tool_slug,input_summary,created_at")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(30);
+
+    if (data) {
+      setHistory(data.map((item: { tool_slug: string; input_summary: string; created_at: string }) => ({
+        slug: item.tool_slug,
+        title: item.tool_slug,
+        query: item.input_summary,
+        date: new Date(item.created_at).toLocaleString()
+      })));
+    }
+
+    const [{ data: claims }, { data: transactions }] = await Promise.all([
+      backend.from("referral_claims").select("id,reward,status").eq("referrer_id", user.id),
+      backend.from("credit_transactions").select("delta").eq("user_id", user.id).ilike("reason", "%Referral reward%")
     ]);
-    setReferralCount(claims?.length||0); setReferralCredits((transactions||[]).reduce((sum:number,row:{delta?:number})=>sum+(row.delta||0),0));
+    setReferralCount(claims?.length || 0);
+    setReferralCredits((transactions || []).reduce((sum: number, row: { delta?: number }) => sum + (row.delta || 0), 0));
   }
 
   useEffect(() => {
-    if (!backend) { setAuthMessage("Firebase is not configured. Add the six NEXT_PUBLIC_FIREBASE_* values in your hosting settings."); setPage("Login"); return; }
+    if (!backend) {
+      setAuthStatus("error");
+      setAuthMessage("Firebase is not configured. Add the six NEXT_PUBLIC_FIREBASE_* values in your hosting settings.");
+      setPage("Login");
+      return;
+    }
     let active = true;
     let catalogJob: Promise<void> | null = null;
     const loadPublicCatalog = () => {
       if (catalogJob) return catalogJob;
       catalogJob = (async () => {
-        // Firebase restores the persisted Auth user asynchronously. Never read
-        // Firestore collections before authStateReady/onAuthStateChanged.
-        const [t,p,settingsResult] = await Promise.all([
-          backend.from("tools").select("slug,name,description,category,enabled,handler,credit_cost,price_inr,input_label,result_note,created_at,config").eq("enabled",true).order("created_at",{ascending:false}),
-          backend.from("premium_plans").select("id,name,description,price_inr,credits,duration_days").eq("is_active",true).order("price_inr"),
-          backend.from("site_settings").select("key,value").in("key",["payment_qr_url","payment_instructions","payment_upi_id","default_signup_credits","referral_new_user_credits","referral_reward"])
+        const [t, settingsResult] = await Promise.all([
+          backend.from("tools").select("slug,name,description,category,enabled,handler,credit_cost,price_inr,input_label,result_note,created_at,config").eq("enabled", true).order("created_at", { ascending: false }),
+          backend.from("site_settings").select("key,value").in("key", ["default_signup_credits", "referral_new_user_credits", "referral_reward"])
         ]);
         if (!active) return;
-        if (t.error) setAuthMessage("Could not load administrator tools: "+t.error.message);
-        else setDbTools((t.data||[]) as typeof dbTools);
-        if (p.error) setStoreMessage("Could not load Store plans: "+p.error.message);
-        else if(p.data) setPlans(p.data as typeof plans);
-        if (settingsResult.error) setStoreMessage("Could not load payment settings: "+settingsResult.error.message);
-        else {
-          const settings=Object.fromEntries((settingsResult.data||[]).map((row:{key:string;value:unknown})=>[row.key,row.value]));
-          setPaymentQr(String(settings.payment_qr_url||"").replace(/^"|"$/g,""));
-          setPaymentInstructions(String(settings.payment_instructions||"").replace(/^"|"$/g,""));
-          setPaymentUpiId(String(settings.payment_upi_id||"").replace(/^"|"$/g,""));
-          const rewardCredits=(value:unknown,fallback:number)=>{const raw=value&&typeof value==="object"?(value as {credits?:unknown}).credits:value;const n=Number(raw);return Number.isSafeInteger(n)&&n>=0?n:fallback;};
-          setReferralRewards({signup:rewardCredits(settings.default_signup_credits,3),referred:rewardCredits(settings.referral_new_user_credits,7),referrer:rewardCredits(settings.referral_reward,3)});
+        if (!t.error) setDbTools((t.data || []) as DbTool[]);
+        if (!settingsResult.error) {
+          const settings = Object.fromEntries((settingsResult.data || []).map((row: { key: string; value: unknown }) => [row.key, row.value]));
+          const rewardCredits = (value: unknown, fallback: number) => {
+            const raw = value && typeof value === "object" ? (value as { credits?: unknown }).credits : value;
+            const n = Number(raw);
+            return Number.isSafeInteger(n) && n >= 0 ? n : fallback;
+          };
+          setReferralRewards({
+            signup: rewardCredits(settings.default_signup_credits, 3),
+            referred: rewardCredits(settings.referral_new_user_credits, 7),
+            referrer: rewardCredits(settings.referral_reward, 3)
+          });
         }
-      })().finally(()=>{catalogJob=null;});
+      })().finally(() => { catalogJob = null; });
       return catalogJob;
     };
-    void backend.auth.getSession().then(({ data }: {data:{session:{user:any}|null}}) => {
-      if(!active)return;
-      if(data.session?.user){void hydrateUser(data.session.user);setPage("Home");void loadPublicCatalog();}
-      else setPage("Login");
-    });
-    const { data: { subscription } } = backend.auth.onAuthStateChange((_event: string, session: {user:any}|null) => {
+
+    void backend.auth.getSession().then(({ data }: { data: { session: { user: AuthSessionUser } | null } }) => {
       if (!active) return;
-      if (!session) { setUserEmail(""); setUserId(""); setProfileName(""); setProfileBio(""); setHistory([]); setDbTools([]); setPlans([]); setPaymentQr(""); setPaymentInstructions(""); setPaymentUpiId(""); setPage("Login"); }
-      else { setUserEmail(session.user.email || ""); setPage("Home"); Promise.resolve().then(() => { void hydrateUser(session.user); void loadPublicCatalog(); }); }
+      if (data.session?.user) {
+        void hydrateUser(data.session.user);
+        setPage("Home");
+        void loadPublicCatalog();
+      } else {
+        setPage("Login");
+      }
     });
+
+    const { data: { subscription } } = backend.auth.onAuthStateChange((_event: string, session: { user: AuthSessionUser } | null) => {
+      if (!active) return;
+      if (!session) {
+        setUserEmail("");
+        setUserId("");
+        setProfileName("");
+        setProfileBio("");
+        setAvatarUrl("");
+        setWalletBalance(0);
+        setRole("user");
+        setHistory([]);
+        setDbTools([]);
+        setPage("Login");
+      } else {
+        setUserEmail(session.user.email || "");
+        setPage(prev => (prev === "Splash" || prev === "Login" || prev === "Register" ? "Home" : prev));
+        Promise.resolve().then(() => {
+          void hydrateUser(session.user);
+          void loadPublicCatalog();
+        });
+      }
+    });
+
     return () => { active = false; subscription.unsubscribe(); };
   }, []);
 
-
-  // Keep the displayed balance synchronized with database changes from this tab, other tabs, and admin actions.
   useEffect(() => {
     if (!backend || !userId) return;
     const channel = backend
@@ -165,63 +353,98 @@ export default function HomePage() {
         schema: "public",
         table: "profiles",
         filter: "id=eq." + userId
-      }, (payload: {new:Record<string,unknown>}) => {
-        const nextCredits = Number((payload.new as { credits?: unknown }).credits);
+      }, (payload: { new: Record<string, unknown> }) => {
         const nextWallet = Number((payload.new as { wallet_balance?: unknown }).wallet_balance);
-        if (Number.isSafeInteger(nextCredits) && nextCredits >= 0) setCredits(nextCredits);
         if (Number.isFinite(nextWallet) && nextWallet >= 0) setWalletBalance(nextWallet);
       })
       .subscribe();
     return () => { void backend.removeChannel(channel); };
   }, [userId]);
 
-  const goTool = (key: ToolKey) => { setTool(key); setPage("Tool"); setQuery(""); setResult(null); setError(""); setNeedDeposit(null); };
-  const addHistory = async (title: string, value: string) => {
-    setHistory((old) => [{ title, query: value, date: new Date().toLocaleString() }, ...old].slice(0, 30));
-    // Persist so history survives reloads (hydrateUser reads it back from search_history).
+  const goTool = (key: ToolKey, prefillQuery = "") => {
+    const resolvedKey = SLUG_TO_KEY[key] && visibleTools.some(v => v.key === SLUG_TO_KEY[key]) ? SLUG_TO_KEY[key] : key;
+    setTool(resolvedKey);
+    setPage("Tool");
+    setQuery(prefillQuery);
+    setResult(null);
+    setError("");
+    setNeedDeposit(null);
+    setCopiedJson(false);
+  };
+
+  const addHistory = async (slugKey: string, title: string, value: string) => {
+    const storedSlug = TOOL_SLUG[slugKey] || slugKey;
+    setHistory(old => [{ slug: storedSlug, title, query: value, date: new Date().toLocaleString() }, ...old].slice(0, 30));
     if (backend && userId) {
-      try { await backend.from("search_history").insert({ user_id: userId, tool_slug: toolSlug[tool] || tool, input_summary: value.slice(0, 200) }); } catch {}
+      try {
+        await backend.from("search_history").insert({
+          user_id: userId,
+          tool_slug: storedSlug,
+          input_summary: value.slice(0, 200)
+        });
+      } catch {}
     }
   };
 
   async function runTool() {
-    if(!userEmail){setError("Please login or register before using research tools.");setAuthMode("login");setPage("Login");return;}
-    // Price is set by the admin per tool. The server enforces it again; this check only gives an instant deposit prompt.
-    const priceNow=Number(dbTools.find(item=>item.slug===(toolSlug[tool]||tool)||item.slug===tool)?.price_inr||0);
+    if (!query.trim() || busy) return;
+    if (!userEmail) {
+      setAuthStatus("error");
+      setAuthMessage("Please login or register before using research tools.");
+      setAuthMode("login");
+      setPage("Login");
+      return;
+    }
+
+    const configuredTool = getDbTool(tool);
+    const priceNow = Number(configuredTool?.price_inr || 0);
     setNeedDeposit(null);
-    if(role!=="admin"&&priceNow>0&&walletBalance+0.0001<priceNow){setError("");setResult(null);setNeedDeposit({required:priceNow,balance:walletBalance});return;}
-    setBusy(true); setError(""); setResult(null);
-    let walletChargeId="";
+    if (role !== "admin" && priceNow > 0 && walletBalance + 0.0001 < priceNow) {
+      setError("");
+      setResult(null);
+      setNeedDeposit({ required: priceNow, balance: walletBalance });
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    setResult(null);
+    setCopiedJson(false);
+    let walletChargeId = "";
     try {
-      const configuredTool=dbTools.find(item=>item.slug===(toolSlug[tool]||tool)||item.slug===tool);
-      const configuredApi=String(configuredTool?.config?.api_url||"").trim();
+      const configuredApi = String(configuredTool?.config?.api_url || "").trim();
       let data: unknown;
-      // Custom HTTPS APIs are charged atomically by their server proxy. Built-in tools
-      // are charged here through the same admin-priced Supabase catalogue.
-      if(!(configuredTool && configuredApi)){
-        if(!backend)throw new Error("Firebase Authentication is unavailable.");
-        const {data:{user}}=await backend.auth.getUser();
-        if(!user?.getIdToken)throw new Error("Please sign in again.");
-        const token=await user.getIdToken();
-        const chargeResponse=await fetch("/api/tools/charge",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({slug:toolSlug[tool]||tool})});
-        const chargeBody=await chargeResponse.json().catch(()=>({}));
-        if(!chargeResponse.ok)throw new Error(chargeBody.error||"Wallet charge failed.");
-        walletChargeId=String(chargeBody.chargeId||"");
-        if(typeof chargeBody.remaining_wallet==="number")setWalletBalance(chargeBody.remaining_wallet);
+
+      if (!(configuredTool && configuredApi)) {
+        if (!backend) throw new Error("Firebase Authentication is unavailable.");
+        const { data: { user } } = await backend.auth.getUser();
+        if (!user?.getIdToken) throw new Error("Please sign in again.");
+        const token = await user.getIdToken();
+        const chargeResponse = await fetch("/api/tools/charge", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+          body: JSON.stringify({ slug: TOOL_SLUG[tool] || tool })
+        });
+        const chargeBody = await chargeResponse.json().catch(() => ({}));
+        if (!chargeResponse.ok) throw new Error(chargeBody.error || "Wallet charge failed.");
+        walletChargeId = String(chargeBody.chargeId || "");
+        if (typeof chargeBody.remaining_wallet === "number") setWalletBalance(chargeBody.remaining_wallet);
       }
-      // Run administrator-defined APIs on the server so browser CORS does not block results.
-      if(configuredTool && configuredApi){
-        if(!backend)throw new Error("Firebase Authentication is unavailable.");
-        const {data:{user}}=await backend.auth.getUser();
-        if(!user?.getIdToken)throw new Error("Please sign in again.");
-        const token=await user.getIdToken();
-        // Use the Next.js server route that performs the wallet debit and refunds
-        // automatically if the upstream custom API request fails.
-        const proxyResponse=await fetch("/api/tools/run",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({slug:configuredTool.slug,query:query.trim()})});
-        const proxyResult=await proxyResponse.json().catch(()=>({}));
-        if(!proxyResponse.ok||proxyResult?.error)throw new Error(proxyResult?.error||"Custom API query failed.");
-        data=proxyResult.result;
-        if(typeof proxyResult.remaining_wallet==="number")setWalletBalance(proxyResult.remaining_wallet);
+
+      if (configuredTool && configuredApi) {
+        if (!backend) throw new Error("Firebase Authentication is unavailable.");
+        const { data: { user } } = await backend.auth.getUser();
+        if (!user?.getIdToken) throw new Error("Please sign in again.");
+        const token = await user.getIdToken();
+        const proxyResponse = await fetch("/api/tools/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+          body: JSON.stringify({ slug: configuredTool.slug, query: query.trim() })
+        });
+        const proxyResult = await proxyResponse.json().catch(() => ({}));
+        if (!proxyResponse.ok || proxyResult?.error) throw new Error(proxyResult?.error || "Custom API query failed.");
+        data = proxyResult.result;
+        if (typeof proxyResult.remaining_wallet === "number") setWalletBalance(proxyResult.remaining_wallet);
       } else if (tool === "ip") {
         const response = await fetch("/api/ip?address=" + encodeURIComponent(query.trim()));
         data = await response.json();
@@ -231,72 +454,92 @@ export default function HomePage() {
         data = await response.json();
         if (!response.ok) throw new Error((data as { error?: string }).error || "Lookup failed.");
       } else if (tool === "dns") {
-        const host = query.trim().toLowerCase().replace("https://", "").replace("http://", "").split("/")[0];
+        const host = query.trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0];
         const response = await fetch("/api/dns?domain=" + encodeURIComponent(host));
         data = await response.json();
-        if (!response.ok) throw new Error((data as {error?:string}).error || "DNS lookup failed.");
-      } else if (!tools.some(t=>t.key===tool)) {
-        const custom=dbTools.find(t=>t.slug===tool);
-        const handler=custom?.handler||"custom";
-        if(handler==="email"){
-          const parts=query.trim().split("@");
-          if(parts.length!==2||!parts[0]||!parts[1].includes("."))throw new Error("Enter a valid email address.");
-          data={email:query.trim(),note:"Syntax validation only; mailbox ownership is not verified."};
-        } else if(handler==="url"){
-          const parsed=new URL(query.trim().startsWith("http")?query.trim():"https://"+query.trim());
-          if(parsed.protocol!=="https:"&&parsed.protocol!=="http:")throw new Error("Only HTTP and HTTPS are supported.");
-          data={url:parsed.href,protocol:parsed.protocol,hostname:parsed.hostname};
-        } else if(handler==="username"||handler==="social"){
-          const handle=query.trim().replace(/^@/,"");
-          if(handle.length<2||handle.length>30||!/^[a-zA-Z0-9._-]+$/.test(handle))throw new Error("Enter a public username.");
-          data={username:handle,note:"Public links only; no scraping or identity claims."};
-        } else if(handler==="breach"){
-          data={service:"Have I Been Pwned",link:"https://haveibeenpwned.com/",note:"Use the official service to check your own email."};
-        } else if(handler==="image"){
-          const imageUrl=new URL(query.trim());
-          if(imageUrl.protocol!=="https:"&&imageUrl.protocol!=="http:")throw new Error("Enter a public image URL.");
-          data={imageUrl:imageUrl.href,search:"https://lens.google.com/uploadbyurl?url="+encodeURIComponent(imageUrl.href)};
+        if (!response.ok) throw new Error((data as { error?: string }).error || "DNS lookup failed.");
+      } else if (!BUILTIN_TOOLS.some(t => t.key === tool)) {
+        const handler = configuredTool?.handler || "custom";
+        if (handler === "email") {
+          const parts = query.trim().split("@");
+          if (parts.length !== 2 || !parts[0] || !parts[1].includes(".")) throw new Error("Enter a valid email address.");
+          data = { email: query.trim(), note: "Syntax validation only; mailbox ownership is not verified." };
+        } else if (handler === "url") {
+          const parsed = new URL(query.trim().startsWith("http") ? query.trim() : "https://" + query.trim());
+          if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Only HTTP and HTTPS are supported.");
+          data = { url: parsed.href, protocol: parsed.protocol, hostname: parsed.hostname };
+        } else if (handler === "username" || handler === "social") {
+          const handle = query.trim().replace(/^@/, "");
+          if (handle.length < 2 || handle.length > 30 || !/^[a-zA-Z0-9._-]+$/.test(handle)) throw new Error("Enter a public username.");
+          data = { username: handle, note: "Public links only; no scraping or identity claims." };
+        } else if (handler === "breach") {
+          data = { service: "Have I Been Pwned", links: [["Open official self-check", "https://haveibeenpwned.com/"]], note: "Use the official service to check your own email." };
+        } else if (handler === "image") {
+          const imageUrl = new URL(query.trim());
+          if (imageUrl.protocol !== "https:" && imageUrl.protocol !== "http:") throw new Error("Enter a public image URL.");
+          data = { imageUrl: imageUrl.href, publicSearchLinks: [["Google Lens", "https://lens.google.com/uploadbyurl?url=" + encodeURIComponent(imageUrl.href)]] };
         } else {
-          throw new Error("This tool has no API URL. Ask the administrator to edit the tool and add its HTTPS API URL with one {} query placeholder.");
+          throw new Error("This tool has no API URL configured. Ask the administrator to add its HTTPS API URL.");
         }
       } else if (tool === "image") {
         const imageUrl = new URL(query.trim());
         if (!["http:", "https:"].includes(imageUrl.protocol)) throw new Error("Enter a public HTTP or HTTPS image URL.");
-        data = { imageUrl: imageUrl.href, publicSearchLinks: [
-          ["Google Lens", "https://lens.google.com/uploadbyurl?url=" + encodeURIComponent(imageUrl.href)],
-          ["Bing Visual Search", "https://www.bing.com/images/searchbyimage?cbir=sbi&imgurl=" + encodeURIComponent(imageUrl.href)],
-          ["TinEye", "https://tineye.com/search?url=" + encodeURIComponent(imageUrl.href)]
-        ], note: "The image URL is shared with the search provider only when you open its link. Use images you own or have permission to search." };
+        data = {
+          imageUrl: imageUrl.href,
+          publicSearchLinks: [
+            ["Google Lens", "https://lens.google.com/uploadbyurl?url=" + encodeURIComponent(imageUrl.href)],
+            ["Bing Visual Search", "https://www.bing.com/images/searchbyimage?cbir=sbi&imgurl=" + encodeURIComponent(imageUrl.href)],
+            ["TinEye", "https://tineye.com/search?url=" + encodeURIComponent(imageUrl.href)]
+          ],
+          note: "The image URL is shared with the search provider only when you open its link. Use images you own or have permission to search."
+        };
       } else if (tool === "social") {
         const handle = query.trim().replace(/^@/, "");
         if (!/^[a-zA-Z0-9._-]{2,30}$/.test(handle)) throw new Error("Enter a public username (2–30 letters, numbers, dots, underscores or hyphens).");
-        data = { username: handle, publicLinks: [
-          ["Instagram", "https://www.instagram.com/" + encodeURIComponent(handle) + "/"],
-          ["Facebook", "https://www.facebook.com/" + encodeURIComponent(handle)],
-          ["X", "https://x.com/" + encodeURIComponent(handle)],
-          ["TikTok", "https://www.tiktok.com/@" + encodeURIComponent(handle)],
-          ["YouTube", "https://www.youtube.com/@" + encodeURIComponent(handle)],
-          ["LinkedIn", "https://www.linkedin.com/in/" + encodeURIComponent(handle) + "/"]
-        ], note: "These are links only. The app does not scrape profiles or confirm identity." };
+        data = {
+          username: handle,
+          publicLinks: [
+            ["Instagram", "https://www.instagram.com/" + encodeURIComponent(handle) + "/"],
+            ["Facebook", "https://www.facebook.com/" + encodeURIComponent(handle)],
+            ["X", "https://x.com/" + encodeURIComponent(handle)],
+            ["TikTok", "https://www.tiktok.com/@" + encodeURIComponent(handle)],
+            ["YouTube", "https://www.youtube.com/@" + encodeURIComponent(handle)],
+            ["LinkedIn", "https://www.linkedin.com/in/" + encodeURIComponent(handle) + "/"]
+          ],
+          note: "These are links only. The app does not scrape profiles or confirm identity."
+        };
       } else if (tool === "breach") {
         const valid = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(query.trim());
         if (!valid) throw new Error("Enter your own email address in a valid format.");
-        data = { service: "Have I Been Pwned", email: query.trim(), links: [["Open official self-check", "https://haveibeenpwned.com/"]], note: "For privacy, this app does not submit your email or retrieve breach records. Open the official service yourself." };
+        data = {
+          service: "Have I Been Pwned",
+          email: query.trim(),
+          links: [["Open official self-check", "https://haveibeenpwned.com/"]],
+          note: "For privacy, this app does not submit your email or retrieve breach records. Open the official service yourself."
+        };
       } else if (tool === "email") {
         const valid = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(query.trim());
         const domain = query.trim().split("@")[1] || "";
         if (!valid) throw new Error("Enter an email address in a valid format.");
         const response = await fetch("/api/dns?domain=" + encodeURIComponent(domain));
         const dnsData = await response.json();
-        if (!response.ok) throw new Error((dnsData as {error?:string}).error || "Mail domain lookup failed.");
-        const mx = (dnsData as {records?:{type:string;records:{value:string}[]}[]}).records?.find(record => record.type === "MX")?.records || [];
+        if (!response.ok) throw new Error((dnsData as { error?: string }).error || "Mail domain lookup failed.");
+        const mx = (dnsData as { records?: { type: string; records: { value: string }[] }[] }).records?.find(record => record.type === "MX")?.records || [];
         data = { email: query.trim(), syntax: "Valid format", domain, mailDomainRecords: mx, note: "MX records indicate mail routing only; they do not identify the owner or verify mailbox access." };
       } else if (tool === "url") {
         const parsed = new URL(query.match(/^https?:\/\//) ? query : "https://" + query);
         if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("Only HTTP and HTTPS website URLs are supported.");
         const dnsResponse = await fetch("/api/dns?domain=" + encodeURIComponent(parsed.hostname));
         const dnsData = await dnsResponse.json();
-        data = { url: parsed.href, protocol: parsed.protocol.replace(":", "").toUpperCase(), hostname: parsed.hostname, port: parsed.port || "Default", secureTransport: parsed.protocol === "https:" ? "HTTPS enabled" : "HTTP only", dns: dnsResponse.ok ? dnsData : (dnsData as {error?:string}).error, note: "This checks URL structure and public DNS only; it is not a malware or reputation verdict." };
+        data = {
+          url: parsed.href,
+          protocol: parsed.protocol.replace(":", "").toUpperCase(),
+          hostname: parsed.hostname,
+          port: parsed.port || "Default",
+          secureTransport: parsed.protocol === "https:" ? "HTTPS enabled" : "HTTP only",
+          dns: dnsResponse.ok ? dnsData : (dnsData as { error?: string }).error,
+          note: "This checks URL structure and public DNS only; it is not a malware or reputation verdict."
+        };
       } else {
         const handle = query.trim().replace(/^@/, "");
         if (!/^[a-zA-Z0-9._-]{2,30}$/.test(handle)) throw new Error("Enter a public username (2–30 letters, numbers, dots, underscores or hyphens).");
@@ -312,24 +555,42 @@ export default function HomePage() {
           note: "These are direct public profile links. No accounts are scraped and no match is claimed."
         };
       }
-      setResult(data); await addHistory(selectedTool.title, query.trim());
+
+      setResult(data);
+      await addHistory(tool, selectedTool.title, query.trim());
     } catch (e) {
-      if(walletChargeId&&backend){
-        try{const {data:{user}}=await backend.auth.getUser();const token=await user?.getIdToken?.();if(token){const r=await fetch("/api/tools/refund",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({chargeId:walletChargeId})});const b=await r.json().catch(()=>({}));if(r.ok&&typeof b.remaining_wallet==="number")setWalletBalance(b.remaining_wallet);}}catch{}
+      if (walletChargeId && backend) {
+        try {
+          const { data: { user } } = await backend.auth.getUser();
+          const token = await user?.getIdToken?.();
+          if (token) {
+            const r = await fetch("/api/tools/refund", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+              body: JSON.stringify({ chargeId: walletChargeId })
+            });
+            const b = await r.json().catch(() => ({}));
+            if (r.ok && typeof b.remaining_wallet === "number") setWalletBalance(b.remaining_wallet);
+          }
+        } catch {}
       }
       const message = e instanceof Error ? e.message : "Something went wrong.";
       if (/insufficient wallet balance/i.test(message)) {
-        // Server says the wallet is too low: show the deposit prompt instead of a bare error.
         const m = message.match(/Required ₹([\d.]+), available ₹([\d.]+)/);
         setNeedDeposit({ required: m ? Number(m[1]) : priceNow, balance: m ? Number(m[2]) : walletBalance });
         setError("");
-      } else setError(message);
-    } finally { setBusy(false); }
+      } else {
+        setError(message);
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function authenticate() {
     if (authBusy) return;
     setAuthMessage("");
+    setAuthStatus("error");
     const normalizedEmail = email.trim().toLowerCase();
     if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       setAuthMessage("Enter a valid email address.");
@@ -387,6 +648,7 @@ export default function HomePage() {
       }
 
       if (authMode === "register" && response.data.user && !response.data.session) {
+        setAuthStatus("info");
         setAuthMessage("Account created successfully. Check your inbox (and spam folder) and verify your email before logging in.");
         setPassword("");
         setConfirmPassword("");
@@ -398,153 +660,247 @@ export default function HomePage() {
         setPage("Home");
         setAuthMessage("");
       } else {
+        setAuthStatus("info");
         setAuthMessage(authMode === "register"
           ? "Account created. Verify your email, then log in."
           : "Login did not return an active session. Please try again.");
       }
-    } catch (error) {
-      setAuthMessage(error instanceof Error ? error.message : "Authentication failed. Please try again.");
+    } catch (err) {
+      setAuthMessage(err instanceof Error ? err.message : "Authentication failed. Please try again.");
     } finally {
       setAuthBusy(false);
     }
   }
+
+  async function oauthSignIn(provider: "google" | "github") {
+    if (!backend) {
+      setAuthStatus("error");
+      setAuthMessage("Firebase is not configured.");
+      return;
+    }
+    setAuthBusy(true);
+    setAuthMessage("");
+    try {
+      const { error: oauthErr } = await backend.auth.signInWithOAuth({ provider });
+      if (oauthErr) throw new Error(oauthErr.message);
+      const { data: { user } } = await backend.auth.getUser();
+      if (user) {
+        await hydrateUser(user);
+        setPage("Home");
+        setAuthMessage("");
+      }
+    } catch (e) {
+      setAuthStatus("error");
+      setAuthMessage(e instanceof Error ? e.message : (provider === "google" ? "Google" : "GitHub") + " sign-in failed.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
   async function openNotifications() {
-    setPage("Notifications"); setNoticeLoading(true);
+    setPage("Notifications");
+    setNoticeLoading(true);
+    setNoticeError("");
     if (backend) {
-      const { data } = await backend.from("announcements").select("title,body,created_at").eq("active",true).order("created_at",{ascending:false}).limit(30);
-      setAnnouncements(data || []);
+      const { data, error: fetchErr } = await backend
+        .from("announcements")
+        .select("title,body,created_at")
+        .eq("active", true)
+        .order("created_at", { ascending: false })
+        .limit(30);
+      if (fetchErr) setNoticeError(fetchErr.message);
+      else setAnnouncements(data || []);
     }
     setNoticeLoading(false);
   }
 
-  const referralInviteUrl=()=>typeof window!=="undefined"?window.location.origin+"/?ref="+encodeURIComponent(referralCode):"/?ref="+encodeURIComponent(referralCode);
-  async function copyReferralInvite(){
-    const link=referralInviteUrl();
-    try{await navigator.clipboard.writeText(link);setReferralShareMessage("Referral link copied. Send it to your friends.");}
-    catch{setReferralShareMessage("Copy is unavailable here. Select and copy the link shown above.");}
+  const referralInviteUrl = () => typeof window !== "undefined"
+    ? window.location.origin + "/?ref=" + encodeURIComponent(referralCode)
+    : "/?ref=" + encodeURIComponent(referralCode);
+
+  async function copyReferralInvite() {
+    const link = referralInviteUrl();
+    try {
+      await navigator.clipboard.writeText(link);
+      setReferralCopied(true);
+      setReferralShareMessage("Referral link copied! Send it to your friends.");
+      window.setTimeout(() => setReferralCopied(false), 2000);
+    } catch {
+      setReferralShareMessage("Copy is unavailable here. Select and copy the link shown above.");
+    }
   }
-  async function shareReferral(platform:"whatsapp"|"telegram"|"facebook"|"instagram"){
-    const link=referralInviteUrl();
-    const text="Join CyberX OSINT with my invite link. You receive "+referralRewards.referred+" credits and I receive "+referralRewards.referrer+" referral credits after your email is verified.";
-    const encoded=encodeURIComponent(text+" "+link);
-    if(platform==="instagram"){
+
+  async function shareReferral(platform: "whatsapp" | "telegram" | "facebook" | "instagram") {
+    const link = referralInviteUrl();
+    const text = "Join CyberX OSINT with my invite link. You receive " + referralRewards.referred + " credits and I receive " + referralRewards.referrer + " referral credits after your email is verified.";
+    const encoded = encodeURIComponent(text + " " + link);
+    if (platform === "instagram") {
       await copyReferralInvite();
-      window.open("https://www.instagram.com/direct/new/","_blank","noopener,noreferrer");
+      window.open("https://www.instagram.com/direct/new/", "_blank", "noopener,noreferrer");
       setReferralShareMessage("Referral link copied. Paste it into an Instagram message.");
       return;
     }
-    const url=platform==="whatsapp"?"https://wa.me/?text="+encoded:
-      platform==="telegram"?"https://t.me/share/url?url="+encodeURIComponent(link)+"&text="+encodeURIComponent(text):
-      "https://www.facebook.com/sharer/sharer.php?u="+encodeURIComponent(link);
-    window.open(url,"_blank","noopener,noreferrer");
+    const url = platform === "whatsapp"
+      ? "https://wa.me/?text=" + encoded
+      : platform === "telegram"
+      ? "https://t.me/share/url?url=" + encodeURIComponent(link) + "&text=" + encodeURIComponent(text)
+      : "https://www.facebook.com/sharer/sharer.php?u=" + encodeURIComponent(link);
+    window.open(url, "_blank", "noopener,noreferrer");
   }
 
   async function saveProfile() {
     if (!backend) return;
-    setProfileSaving(true); setProfileMessage("");
+    setProfileSaving(true);
+    setProfileMessage("");
     const { data: { user } } = await backend.auth.getUser();
-    if (!user) { setProfileMessage("Please sign in again."); setProfileSaving(false); return; }
-    const { error } = await backend.from("profiles").update({
-      display_name: profileName.trim(), username: username.trim()||null, bio: profileBio.trim(), updated_at: new Date().toISOString()
+    if (!user) {
+      setProfileStatus("error");
+      setProfileMessage("Please sign in again.");
+      setProfileSaving(false);
+      return;
+    }
+    const { error: saveErr } = await backend.from("profiles").update({
+      display_name: profileName.trim(),
+      username: username.trim() || null,
+      bio: profileBio.trim(),
+      updated_at: new Date().toISOString()
     }).eq("id", user.id);
-    setProfileMessage(error ? error.message : "Profile updated successfully."); if(!error)await hydrateUser(user);
+    if (saveErr) {
+      setProfileStatus("error");
+      setProfileMessage(saveErr.message);
+    } else {
+      setProfileStatus("success");
+      setProfileMessage("Profile updated successfully.");
+      await hydrateUser(user);
+    }
     setProfileSaving(false);
   }
 
-  async function uploadAvatar(file:File){
-    if(!backend)return; const {data:{user}}=await backend.auth.getUser(); if(!user)return;
-    if(!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>5*1024*1024){setProfileMessage("Choose a JPG, PNG or WebP image under 5 MB.");return;}
-    const path=user.id+"/avatar-"+Date.now()+"."+file.name.split(".").pop();
-    const {error}=await backend.storage.from("cyberx-avatars").upload(path,file,{upsert:true,contentType:file.type});
-    if(error){setProfileMessage(error.message);return;}
-    const {data}=await backend.storage.from("cyberx-avatars").createSignedUrl(path,3600);
-    if(data?.signedUrl){const {error:e}=await backend.from("profiles").update({avatar_url:path,updated_at:new Date().toISOString()}).eq("id",user.id);setProfileMessage(e?e.message:"Profile photo updated.");if(!e)setAvatarUrl(data.signedUrl);}
+  async function uploadAvatar(file: File) {
+    if (!backend) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024) {
+      setProfileStatus("error");
+      setProfileMessage("Choose a JPG, PNG or WebP image under 5 MB.");
+      return;
+    }
+    setAvatarUploading(true);
+    setProfileMessage("");
+    try {
+      const { data: { user } } = await backend.auth.getUser();
+      if (!user) {
+        setProfileStatus("error");
+        setProfileMessage("Please sign in again.");
+        return;
+      }
+      const ext = file.name.split(".").pop() || "png";
+      const path = user.id + "/avatar-" + Date.now() + "." + ext;
+      const { error: uploadErr } = await backend.storage.from("cyberx-avatars").upload(path, file, { upsert: true, contentType: file.type });
+      if (uploadErr) {
+        setProfileStatus("error");
+        setProfileMessage(uploadErr.message);
+        return;
+      }
+      const { data } = await backend.storage.from("cyberx-avatars").createSignedUrl(path, 3600);
+      if (data?.signedUrl) {
+        const { error: saveErr } = await backend.from("profiles").update({ avatar_url: path, updated_at: new Date().toISOString() }).eq("id", user.id);
+        if (saveErr) {
+          setProfileStatus("error");
+          setProfileMessage(saveErr.message);
+        } else {
+          setAvatarUrl(data.signedUrl);
+          setProfileStatus("success");
+          setProfileMessage("Profile photo updated.");
+        }
+      }
+    } finally {
+      setAvatarUploading(false);
+    }
   }
-  async function submitRedeemCode(){
-    if(!backend||!redeemCode.trim()){setRedeemMessage("Enter a redeem code first.");return;}
-    setRedeemBusy(true);setRedeemMessage("");
-    const {data,error}=await backend.rpc("redeem_code",{p_code:redeemCode.trim().toUpperCase()});
-    if(error)setRedeemMessage(error.message);
-    else {
-      const result=data as {credits?:number;balance?:number}|null;
-      if(result&&Number.isFinite(result.balance))setWalletBalance(Number(result.balance));
-      setRedeemMessage("Success! ₹"+String(result?.credits||0)+" added to your wallet.");
+
+  async function submitRedeemCode() {
+    if (!backend || !redeemCode.trim()) {
+      setRedeemOk(false);
+      setRedeemMessage("Enter a redeem code first.");
+      return;
+    }
+    setRedeemBusy(true);
+    setRedeemMessage("");
+    const { data, error: rpcErr } = await backend.rpc("redeem_code", { p_code: redeemCode.trim().toUpperCase() });
+    if (rpcErr) {
+      setRedeemOk(false);
+      setRedeemMessage(rpcErr.message);
+    } else {
+      const res = data as { credits?: number; balance?: number } | null;
+      if (res && Number.isFinite(res.balance)) setWalletBalance(Number(res.balance));
+      setRedeemOk(true);
+      setRedeemMessage("Success! ₹" + String(res?.credits || 0) + " added to your wallet.");
       setRedeemCode("");
+      void loadWalletLedger();
     }
     setRedeemBusy(false);
   }
 
-  async function submitWalletDeposit(){
-    if(!backend){setStoreMessage("Payment service is unavailable.");return;}
-    const amount=Number(depositAmount);
-    if(!Number.isFinite(amount)||amount<10||amount>50000||Math.abs(Math.round(amount*100)-amount*100)>0.000001){setStoreMessage("Enter an amount from ₹10 to ₹50,000 (up to 2 decimal places).");return;}
-    const utr=paymentReference.trim();
-    if(utr.length<6||utr.length>80){setStoreMessage("Enter a valid UTR / transaction reference (6–80 characters).");return;}
-    setSavingPayment(true);setStoreMessage("");
-    const {data:{user}}=await backend.auth.getUser();
-    if(!user){setStoreMessage("Please sign in again.");setSavingPayment(false);return;}
-    let proofUrl="";
-    if(paymentProof){
-      if(!["image/png","image/jpeg","image/webp"].includes(paymentProof.type)||paymentProof.size>5*1024*1024){setStoreMessage("Payment proof must be JPG, PNG or WebP under 5 MB.");setSavingPayment(false);return;}
-      const path=user.id+"/wallet-proof-"+Date.now()+"."+paymentProof.name.split(".").pop();
-      const {error:uploadError}=await backend.storage.from("cyberx-user-media").upload(path,paymentProof,{contentType:paymentProof.type,upsert:false});
-      if(uploadError){setStoreMessage(uploadError.message);setSavingPayment(false);return;}
-      proofUrl=path;
+  async function loadWalletLedger() {
+    if (!backend) return;
+    setLedgerLoading(true);
+    const { data: { user } } = await backend.auth.getUser();
+    if (!user) { setLedgerLoading(false); return; }
+    const { data: ledger } = await backend
+      .from("wallet_transactions")
+      .select("id,amount_inr,balance_after,transaction_type,description,created_at")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(30);
+    setWalletTransactions((ledger || []) as typeof walletTransactions);
+    setLedgerLoading(false);
+  }
+
+  async function loadSupportTickets() {
+    if (!backend) return;
+    setSupportLoading(true);
+    const { data: { user } } = await backend.auth.getUser();
+    if (!user) { setSupportLoading(false); return; }
+    const { data, error: fetchErr } = await backend
+      .from("support_tickets")
+      .select("id,subject,message,status,admin_reply,created_at,updated_at")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(30);
+    if (!fetchErr) setSupportTickets((data || []) as typeof supportTickets);
+    setSupportLoading(false);
+  }
+
+  async function submitSupportTicket() {
+    if (!backend || !supportSubject.trim() || supportMessage.trim().length < 10) {
+      setSupportOk(false);
+      setSupportNotice("Enter a subject and explain your issue in at least 10 characters.");
+      return;
     }
-    const {error}=await backend.rpc("create_wallet_deposit_request",{p_amount_inr:amount,p_utr:utr,p_proof_url:proofUrl||null});
-    if(error)setStoreMessage(error.message);
-    else {setStoreMessage("Deposit request submitted. Wallet balance will update only after the admin verifies the payment in the receiving account and approves it.");setPaymentReference("");setPaymentProof(null);await loadMyPayments();}
-    setSavingPayment(false);
-  }
-
-  async function submitPayment(){
-    if(!backend||!selectedPlan){setStoreMessage("Choose a plan first.");return;}
-    const utr=paymentReference.trim();
-    if(utr.length<6||utr.length>80){setStoreMessage("Enter a valid UTR / transaction reference (6–80 characters).");return;}
-    setSavingPayment(true);setStoreMessage("");
-    const {data:{user}}=await backend.auth.getUser();const plan=plans.find(p=>p.id===selectedPlan);
-    if(!user||!plan){setStoreMessage("Please sign in and select a valid plan.");setSavingPayment(false);return;}
-    const {data:existing,error:checkError}=await backend.from("payment_records").select("id").eq("user_id",user.id).eq("status","pending").eq("provider","manual_qr").limit(1);
-    if(checkError){setStoreMessage(checkError.message);setSavingPayment(false);return;}
-    if(existing?.length){setStoreMessage("You already have a payment awaiting admin review. Please wait for its decision.");setSavingPayment(false);return;}
-    let proofUrl="";
-    if(paymentProof){
-      if(!["image/png","image/jpeg","image/webp"].includes(paymentProof.type)||paymentProof.size>5*1024*1024){setStoreMessage("Payment proof must be JPG, PNG or WebP under 5 MB.");setSavingPayment(false);return;}
-      const path=user.id+"/payment-"+Date.now()+"."+paymentProof.name.split(".").pop();
-      const {error:e}=await backend.storage.from("cyberx-user-media").upload(path,paymentProof,{contentType:paymentProof.type,upsert:false});
-      if(e){setStoreMessage(e.message);setSavingPayment(false);return;}
-      proofUrl=path;
+    setSupportBusy(true);
+    setSupportNotice("");
+    const { data: { user } } = await backend.auth.getUser();
+    if (!user) {
+      setSupportOk(false);
+      setSupportNotice("Please sign in to contact support.");
+      setSupportBusy(false);
+      return;
     }
-    const {error}=await backend.from("payment_records").insert({user_id:user.id,plan_id:plan.id,provider:"manual_qr",provider_reference:utr,amount_inr:plan.price_inr,status:"pending",proof_url:proofUrl,user_note:"Plan: "+plan.name});
-    if(error)setStoreMessage(error.message);
-    else {setStoreMessage("Payment submitted successfully. Status: Pending admin verification. Credits will be added only after approval.");setPaymentReference("");setPaymentProof(null);await loadMyPayments();}
-    setSavingPayment(false);
-  }
-
-  async function loadMyPayments(){
-    if(!backend)return;
-    const {data:{user}}=await backend.auth.getUser();if(!user)return;
-    const {data}=await backend.from("payment_records").select("id,provider_reference,amount_inr,status,created_at,admin_note,user_note,payment_type").eq("user_id",user.id).order("created_at",{ascending:false}).limit(20);
-    setMyPayments((data||[]) as typeof myPayments);
-    const {data:ledger}=await backend.from("wallet_transactions").select("id,amount_inr,balance_after,transaction_type,description,created_at").eq("user_id",user.id).order("created_at",{ascending:false}).limit(30);
-    setWalletTransactions((ledger||[]) as typeof walletTransactions);
-  }
-
-  async function loadSupportTickets(){
-    if(!backend)return;
-    const {data:{user}}=await backend.auth.getUser();if(!user)return;
-    const {data,error}=await backend.from("support_tickets").select("id,subject,message,status,admin_reply,created_at,updated_at").eq("user_id",user.id).order("created_at",{ascending:false}).limit(30);
-    if(!error)setSupportTickets((data||[]) as typeof supportTickets);
-  }
-
-  async function submitSupportTicket(){
-    if(!backend||!supportSubject.trim()||supportMessage.trim().length<10){setSupportNotice("Enter a subject and explain your issue in at least 10 characters.");return;}
-    setSupportBusy(true);setSupportNotice("");
-    const {data:{user}}=await backend.auth.getUser();
-    if(!user){setSupportNotice("Please sign in to contact support.");setSupportBusy(false);return;}
-    const {error}=await backend.from("support_tickets").insert({user_id:user.id,subject:supportSubject.trim().slice(0,120),message:supportMessage.trim().slice(0,5000),status:"open"});
-    if(error)setSupportNotice(error.message);
-    else {setSupportSubject("");setSupportMessage("");setSupportNotice("Your support request was sent to the administrator.");await loadSupportTickets();}
+    const { error: insertErr } = await backend.from("support_tickets").insert({
+      user_id: user.id,
+      subject: supportSubject.trim().slice(0, 120),
+      message: supportMessage.trim().slice(0, 5000),
+      status: "open"
+    });
+    if (insertErr) {
+      setSupportOk(false);
+      setSupportNotice(insertErr.message);
+    } else {
+      setSupportSubject("");
+      setSupportMessage("");
+      setSupportOk(true);
+      setSupportNotice("Your support request was sent to the administrator.");
+      await loadSupportTickets();
+    }
     setSupportBusy(false);
   }
 
@@ -552,205 +908,1036 @@ export default function HomePage() {
     if (backend) {
       const { data: { user } } = await backend.auth.getUser();
       if (user) {
-        const { error } = await backend.from("search_history").delete().eq("user_id", user.id);
-        if (error) { setError("Could not clear saved history: " + error.message); return; }
+        const { error: delErr } = await backend.from("search_history").delete().eq("user_id", user.id);
+        if (delErr) {
+          setError("Could not clear saved history: " + delErr.message);
+          return;
+        }
       }
     }
     setHistory([]);
+    setConfirmClearHistory(false);
   }
 
-  // The only place a user is signed out on purpose.
   async function logout() {
     if (backend) await backend.auth.signOut();
-    setUserEmail(""); setUserId(""); setProfileName(""); setProfileBio(""); setHistory([]); setPage("Home");
+    setUserEmail("");
+    setUserId("");
+    setProfileName("");
+    setProfileBio("");
+    setAvatarUrl("");
+    setWalletBalance(0);
+    setRole("user");
+    setHistory([]);
+    setPage("Login");
   }
 
+  const copyResultJson = async () => {
+    try {
+      await navigator.clipboard?.writeText(JSON.stringify(result, null, 2));
+      setCopiedJson(true);
+      window.setTimeout(() => setCopiedJson(false), 2000);
+    } catch {}
+  };
+
+  const downloadResultJson = () => {
+    const blob = new Blob([JSON.stringify(result, null, 2)], { type: "application/json" });
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = (selectedTool.key || "tool") + "-response.json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(downloadUrl);
+  };
+
   const nav = [
-    { label: "Home", icon: Home }, { label: "All Tools", icon: LayoutGrid }, { label: "Store", icon: Store },
-    { label: "History", icon: History }, { label: "Support", icon: CircleHelp }, { label: "Profile", icon: User },
+    { label: "Home", icon: Home },
+    { label: "All Tools", icon: LayoutGrid },
+    { label: "Store", icon: Store },
+    { label: "History", icon: History },
+    { label: "Support", icon: CircleHelp },
+    { label: "Profile", icon: User },
     { label: "Settings", icon: Settings }
   ];
-  const navTo = (label: string) => { setPage(label); setMobileMenu(false); if(label==="Support")void loadSupportTickets(); if(label==="Store")void loadMyPayments(); };
+
+  const navTo = (label: string) => {
+    setPage(label);
+    if (label !== "Store") setStoreShortfall(null);
+    if (label === "Support") void loadSupportTickets();
+    if (label === "Store") void loadWalletLedger();
+  };
+
   const PageIcon = selectedTool.icon;
+  const currentToolPrice = Number(getDbTool(tool)?.price_inr || 0);
   const responsePayload = result && typeof result === "object" && !Array.isArray(result)
     && typeof (result as Record<string, unknown>).response === "string"
     && Object.keys(result as Record<string, unknown>).length === 1
     ? (result as Record<string, unknown>).response
     : result;
 
-  if (page === "Login" || page === "Register") {
-    return <div className="auth-wrap"><div className="auth-card">
-      <div className="auth-logo"><div className="brand-mark"><Shield size={25}/></div></div>
-      <h1>Cyber<span style={{color:"#0872f9"}}>X</span> OSINT</h1>
-      <p>{authMode === "login" ? "Sign in to your research workspace" : "Create your secure account"}</p>
-      {authMode === "register" && <><label className="field-label">Display name</label><input className="field" placeholder="Your name" value={displayName} onChange={(e)=>setDisplayName(e.target.value)}/></>}
-      <label className="field-label">Email address</label><input className="field" type="email" placeholder="you@example.com" value={email} onChange={(e)=>setEmail(e.target.value)}/>
-      <label className="field-label">Password</label><input className="field" type="password" placeholder="Enter password" value={password} onChange={(e)=>setPassword(e.target.value)}/>
-      {authMode === "register" && <><label className="field-label">Confirm password</label><input className="field" type="password" placeholder="Confirm password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)}/></>}
-      {authMode === "login" && <button className="text-link" style={{marginTop:10}} onClick={async()=>{if(!backend||!email.trim()){setAuthMessage("Enter your email address first.");return;}const {error}=await backend.auth.resetPasswordForEmail(email.trim(),{redirectTo:window.location.origin});setAuthMessage(error?error.message:"Password reset email sent if the account exists.");}}>Forgot password?</button>}
-      <button type="button" className="primary-btn" style={{width:"100%",marginTop:20}} onClick={authenticate} disabled={authBusy}>{authBusy ? "Please wait…" : authMode === "login" ? "Login" : "Create account"} {!authBusy && <ArrowRight size={15} style={{verticalAlign:"middle",marginLeft:5}}/>}</button>
-      {authMessage && <p className={authMessage.startsWith("Account created") ? "notice" : "error"} role="status">{authMessage}</p>}
-      <div className="auth-switch">{authMode === "login" ? "Don't have an account?" : "Already registered?"} <button onClick={()=>{setAuthMode(authMode==="login"?"register":"login");setAuthMessage("");setConfirmPassword("");}}>{authMode==="login"?"Register":"Login"}</button></div>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:9,marginTop:16}}>
-        <button className="secondary-btn" disabled={authBusy} onClick={async()=>{if(!backend){setAuthMessage("Firebase is not configured.");return;}setAuthBusy(true);setAuthMessage("");try{const {error}=await backend.auth.signInWithOAuth({provider:"google"});if(error)throw new Error(error.message);const {data:{user}}=await backend.auth.getUser();if(!user)throw new Error("Google sign-in completed, but Firebase did not return an active session. Please try again.");await hydrateUser(user);setPage("Home");setAuthMessage("");}catch(e){setAuthMessage(e instanceof Error?e.message:"Google sign-in failed.");}finally{setAuthBusy(false);}}}><Chrome size={15} style={{verticalAlign:"middle",marginRight:6}}/>Google</button>
-        <button className="secondary-btn" disabled={authBusy} onClick={async()=>{if(!backend){setAuthMessage("Firebase is not configured.");return;}setAuthBusy(true);setAuthMessage("");try{const {error}=await backend.auth.signInWithOAuth({provider:"github"});if(error)throw new Error(error.message);const {data:{user}}=await backend.auth.getUser();if(!user)throw new Error("GitHub sign-in completed, but Firebase did not return an active session. Please try again.");await hydrateUser(user);setPage("Home");setAuthMessage("");}catch(e){setAuthMessage(e instanceof Error?e.message:"GitHub sign-in failed.");}finally{setAuthBusy(false);}}}><Github size={15} style={{verticalAlign:"middle",marginRight:6}}/>GitHub</button>
+  if (page === "Splash") {
+    return (
+      <div className="auth-wrap">
+        <div className="auth-card" style={{ textAlign: "center" }}>
+          <div className="auth-logo"><div className="brand-mark brand-mark-lg"><Shield size={32} /></div></div>
+          <h1>Cyber<span>X</span> OSINT</h1>
+          <p>Explore · Analyze · Investigate</p>
+          <div className="auth-spinner" aria-label="Loading" />
+        </div>
       </div>
-      <div className="notice">Google and GitHub buttons require their providers to be enabled in Firebase Authentication. Never share your password or verification codes.</div>
-      <button className="secondary-btn" style={{width:"100%",marginTop:14}} onClick={()=>setPage("Home")}>Back to home</button>
-    </div></div>;
+    );
   }
 
-  return <div className="app-shell">
-    <aside className="sidebar">
-      <div className="brand"><div className="brand-mark"><Shield size={24}/></div><div><div className="brand-name">Cyber<span>X</span> OSINT</div><div className="brand-sub">INTELLIGENCE WORKSPACE</div></div></div>
-      <div className="nav-label">WORKSPACE</div>
-      <div className="nav-list">{nav.map(({label,icon:Icon})=><button key={label} className={"nav-item "+(page===label?"active":"")} onClick={()=>navTo(label)}><Icon size={17}/>{label}</button>)}</div>
-      <div className="nav-label" style={{marginTop:20}}>ACCOUNT</div>
-      <button className="nav-item" onClick={()=>navTo("Settings")}><LockKeyhole size={17}/>Privacy & Security</button>
-      <div className="sidebar-bottom"><div style={{display:"flex",alignItems:"center",gap:8}}><Sparkles size={16} color="#28caff"/><strong>Research responsibly</strong></div><p>Use public information lawfully. Respect privacy and website terms.</p></div>
-    </aside>
-
-    <main className="main">
-      <header className="topbar">
-        <div>
-          <div className="mobile-header"><div className="brand-mark" style={{width:34,height:34,borderRadius:11}}><Shield size={19}/></div><div className="mobile-brand">Cyber<span>X</span> OSINT</div></div>
-          <div className="eyebrow">CYBERX INTELLIGENCE / {page.toUpperCase()}</div>
-          <h1 className="page-title">{page === "Tool" ? selectedTool.title : page === "Home" ? "Dashboard" : page}</h1>
-        </div>
-        <div className="top-actions"><button className="icon-btn" aria-label="Notifications" title="Notifications" onClick={()=>void openNotifications()}><Bell size={17}/></button>{userEmail ? <>{role==="admin"&&<button className="secondary-btn" onClick={()=>{window.location.href="/admin";}}>Admin Panel</button>}<button className="secondary-btn" onClick={()=>navTo("Profile")}><Edit3 size={14} style={{verticalAlign:"middle",marginRight:5}}/>Profile Edit</button><div className="avatar">{userEmail[0].toUpperCase()}</div></> : <><button className="secondary-btn" onClick={()=>{setAuthMode("login");setPage("Login");}}>Login</button><button className="primary-btn" onClick={()=>{setAuthMode("register");setPage("Register");}}>Register</button></>}</div>
-      </header>
-
-      {page === "Splash" && <div className="auth-wrap"><div className="auth-card" style={{textAlign:"center"}}><div className="auth-logo"><div className="brand-mark"><Shield size={34}/></div></div><h1>Cyber<span style={{color:"#0872f9"}}>X</span> OSINT</h1><p>Explore · Analyze · Investigate</p><div className="auth-spinner" aria-label="Loading"/></div></div>}
-      {page === "Home" && <>
-        <section className="welcome"><div><div className="eyebrow" style={{color:"#a8d9ff"}}>YOUR PUBLIC-SOURCE RESEARCH HUB</div><h2>Welcome back, {userEmail ? userEmail.split("@")[0] : "CyberKing"} 👋</h2><p>Explore public technical information with a clean, privacy-conscious workspace. Keep your research organized and transparent.</p></div><div className="welcome-tag"><Activity size={13} style={{verticalAlign:"middle",marginRight:6}}/> SYSTEM READY</div></section>
-        <section className="stats">
-          <div className="stat-card"><div className="stat-icon"><LayoutGrid size={20}/></div><div><div className="stat-label">AVAILABLE TOOLS</div><div className="stat-value">{visibleTools.length.toString().padStart(2,"0")}</div></div></div>
-          <div className="stat-card"><div className="stat-icon"><History size={20}/></div><div><div className="stat-label">YOUR SEARCHES</div><div className="stat-value">{history.length.toString().padStart(2,"0")}</div></div></div>
-          <div className="stat-card"><div className="stat-icon"><ShieldCheck size={20}/></div><div><div className="stat-label">PRIVACY MODE</div><div className="stat-value" style={{fontSize:17}}>Enabled</div></div></div><div className="stat-card"><div className="stat-icon"><Coins size={20}/></div><div><div className="stat-label">WALLET BALANCE</div><div className="stat-value">₹{walletBalance.toFixed(2)}</div><small>Pay per successful query</small></div></div>
-        </section>
-        <div className="section-head"><h3>Quick Tools</h3><button className="text-link" onClick={()=>navTo("All Tools")}>View all <ArrowRight size={14} style={{verticalAlign:"middle"}}/></button></div>
-        <div className="tool-grid">{visibleTools.slice(0,6).map((item)=>{const Icon=item.icon;return <button className="tool-card" key={item.key} onClick={()=>goTool(item.key)}><div className="tool-icon"><Icon size={21}/></div><strong>{item.title}</strong><small>{item.description}</small><small style={{color:"#0872f9",fontWeight:700}}>₹{Number(dbTools.find(t=>t.slug===toolSlug[item.key]||t.slug===item.key)?.price_inr||0).toFixed(2)} / query</small></button>})}</div>
-        <section className="premium"><div><h3><Crown size={17} style={{verticalAlign:"middle",marginRight:6,color:"#ffd66b"}}/> CyberX Research Suite</h3><p>Organize public-source checks in one mobile-friendly place.</p></div><button className="primary-btn" onClick={()=>navTo("Store")}>Open Store</button></section>
-        <div className="section-head"><h3>Recent activity</h3><button className="text-link" onClick={()=>navTo("History")}>History <ArrowRight size={14} style={{verticalAlign:"middle"}}/></button></div>
-        {history.length ? <div className="tool-list">{history.slice(0,3).map((item,i)=><div className="tool-row" key={i}><div className="tool-icon"><Clock3 size={18}/></div><span><strong>{item.title}</strong><small>{item.query} · {item.date}</small></span><ChevronRight size={17}/></div>)}</div> : <div className="panel empty">Your recent research will appear here after your first lookup.</div>}
-      </>}
-
-      {page === "All Tools" && <>
-        <div className="content-panel" style={{maxWidth:"none",marginBottom:16}}><div style={{display:"flex",alignItems:"center",gap:10}}><Search color="#0872f9"/><div><strong style={{fontSize:14}}>Find a research tool</strong><div className="notice" style={{margin:0}}>Choose a public-source utility below.</div></div></div></div>
-        <div className="tool-list">{visibleTools.map((item)=>{const Icon=item.icon;return <button className="tool-row" key={item.key} onClick={()=>goTool(item.key)}><div className="tool-icon"><Icon size={20}/></div><span><strong>{item.title}</strong><small>{item.description}</small><small style={{color:"#0872f9",fontWeight:700}}>₹{Number(dbTools.find(t=>t.slug===toolSlug[item.key]||t.slug===item.key)?.price_inr||0).toFixed(2)} / query</small></span><ChevronRight size={18}/></button>})}</div>
-        <div className="notice">Only tools enabled by the administrator are shown. CyberX does not offer private-person tracking, account intrusion, password discovery, or leaked personal-data searches.</div>
-      </>}
-
-      {page === "Tool" && <div className="content-panel">
-        <div className="page-topline"><button className="back-btn" onClick={()=>navTo("All Tools")}><ArrowLeft size={19}/></button><div><strong>{selectedTool.title}</strong><div className="notice" style={{margin:0}}>{selectedTool.description}</div></div></div>
-        <div className="tool-icon" style={{width:58,height:58,marginTop:22}}><PageIcon size={28}/></div><p className="notice">{role==="admin"?"Admin queries are unlimited.":"Cost per successful query: ₹"+Number(dbTools.find(item=>item.slug===toolSlug[tool]||item.slug===tool)?.price_inr??0).toFixed(2)+" · Wallet balance: ₹"+walletBalance.toFixed(2)}</p>
-        <label className="field-label">{dbTools.find(item=>item.slug===tool)?.input_label || (tool==="ip"?"Enter public IP address":tool==="domain"||tool==="dns"?"Enter domain name":tool==="email"||tool==="breach"?"Enter email address":tool==="username"||tool==="social"?"Enter public username":tool==="image"?"Enter public image URL":"Enter website URL")}</label>
-        <div className="form-row"><input className="field" value={query} onChange={(e)=>setQuery(e.target.value)} placeholder={tool==="ip"?"8.8.8.8":tool==="domain"||tool==="dns"?"example.com":tool==="email"||tool==="breach"?"name@example.com":tool==="username"||tool==="social"?"public_username": "https://example.com/image.jpg"} onKeyDown={(e)=>{if(e.key==="Enter")runTool();}}/><button className="primary-btn" disabled={busy||!query.trim()} onClick={runTool}>{busy?"Checking…":tool==="ip"||tool==="dns"?"Lookup":tool==="domain"||tool==="url"?"Analyze":"Check"} <ArrowRight size={15} style={{verticalAlign:"middle"}}/></button></div>
-        {error && <div className="error">{error}</div>}
-        {needDeposit && <div role="alert" style={{marginTop:14,padding:16,borderRadius:14,border:"1px solid #f3c77b",background:"#fff8e9"}}>
-          <strong style={{display:"block",color:"#7a4b00"}}>Wallet balance is too low</strong>
-          <p style={{margin:"8px 0 12px",color:"#7a4b00",fontSize:13,lineHeight:1.6}}>This query costs ₹{needDeposit.required.toFixed(2)} and your wallet has ₹{needDeposit.balance.toFixed(2)}. Deposit at least ₹{Math.max(0,needDeposit.required-needDeposit.balance).toFixed(2)} more to continue.</p>
-          <button className="primary-btn" onClick={()=>{const shortfall=Math.max(0,needDeposit.required-needDeposit.balance);setDepositAmount(String(Math.min(50000,Math.max(10,Math.ceil(shortfall)))));setStoreMessage("");navTo("Store");}}>Add money to wallet <ArrowRight size={15} style={{verticalAlign:"middle"}}/></button>
-        </div>}
-        {result !== null && (
-          <section className="api-result-panel" aria-live="polite">
-            <div className="api-result-heading">
-              <div>
-                <span className="api-result-kicker">LIVE API RESULT</span>
-                <h3><CheckCircle2 size={19}/> {selectedTool.title} response</h3>
-                <small>{Array.isArray(responsePayload) ? responsePayload.length+" results" : responsePayload && typeof responsePayload==="object" ? Object.keys(responsePayload as Record<string,unknown>).length+" data fields" : "Original API response"}</small>
+  if (page === "Login" || page === "Register") {
+    return (
+      <div className="auth-wrap">
+        <div className="auth-card">
+          <div className="auth-logo"><div className="brand-mark brand-mark-lg"><Shield size={26} /></div></div>
+          <h1>Cyber<span>X</span> OSINT</h1>
+          <p>{authMode === "login" ? "Sign in to your intelligence workspace" : "Create your secure research account"}</p>
+          <form onSubmit={e => { e.preventDefault(); void authenticate(); }} noValidate>
+            {authMode === "register" && (
+              <>
+                <label className="field-label">Display name</label>
+                <input className="field" placeholder="Your name" value={displayName} onChange={e => setDisplayName(e.target.value)} autoComplete="name" />
+              </>
+            )}
+            <label className="field-label">Email address</label>
+            <input className="field" type="email" placeholder="you@example.com" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" />
+            <label className="field-label">Password</label>
+            <div className="password-field">
+              <input className="field" type={showPassword ? "text" : "password"} placeholder="Enter password" value={password} onChange={e => setPassword(e.target.value)} autoComplete={authMode === "login" ? "current-password" : "new-password"} />
+              <button type="button" className="pw-toggle" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword(v => !v)}>
+                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </div>
+            {authMode === "register" && (
+              <>
+                <label className="field-label">Confirm password</label>
+                <input className="field" type={showPassword ? "text" : "password"} placeholder="Confirm password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} autoComplete="new-password" />
+              </>
+            )}
+            {authMode === "login" && (
+              <div className="auth-forgot-row">
+                <button type="button" className="text-link" onClick={async () => {
+                  if (!backend || !email.trim()) {
+                    setAuthStatus("error");
+                    setAuthMessage("Enter your email address first.");
+                    return;
+                  }
+                  const { error: resetErr } = await backend.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin });
+                  setAuthStatus(resetErr ? "error" : "info");
+                  setAuthMessage(resetErr ? resetErr.message : "Password reset email sent if the account exists.");
+                }}>Forgot password?</button>
               </div>
-              <div className="api-result-actions">
-                <button className="secondary-btn" type="button" onClick={()=>{void navigator.clipboard?.writeText(JSON.stringify(result,null,2));}}><Copy size={14}/> Copy JSON</button>
-                <button className="secondary-btn" type="button" onClick={()=>{
-                  const blob=new Blob([JSON.stringify(result,null,2)],{type:"application/json"});
-                  const downloadUrl=URL.createObjectURL(blob);
-                  const link=document.createElement("a");
-                  link.href=downloadUrl;
-                  link.download=(selectedTool.key||"tool")+"-response.json";
-                  document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(downloadUrl);
-                }}>Download JSON</button>
+            )}
+            <button type="submit" className="primary-btn auth-submit" disabled={authBusy}>
+              {authBusy ? <><span className="btn-spinner" /> Please wait…</> : <>{authMode === "login" ? "Sign In" : "Create Account"} <ArrowRight size={15} /></>}
+            </button>
+          </form>
+          {authMessage && (
+            <div className={authStatus === "info" ? "alert-banner info" : "alert-banner error"} role="status">
+              {authStatus === "info" ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+              <span>{authMessage}</span>
+            </div>
+          )}
+          <div className="auth-switch">
+            {authMode === "login" ? "Don't have an account?" : "Already registered?"}{" "}
+            <button type="button" onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setAuthMessage(""); setConfirmPassword(""); }}>
+              {authMode === "login" ? "Register" : "Login"}
+            </button>
+          </div>
+          <div className="oauth-divider"><span>OR CONTINUE WITH</span></div>
+          <div className="oauth-grid">
+            <button type="button" className="secondary-btn oauth-btn" disabled={authBusy} onClick={() => void oauthSignIn("google")}>
+              <Globe2 size={15} /> Google
+            </button>
+            <button type="button" className="secondary-btn oauth-btn" disabled={authBusy} onClick={() => void oauthSignIn("github")}>
+              <Link2 size={15} /> GitHub
+            </button>
+          </div>
+          <div className="notice auth-foot-note">Public-source workspace only. Never share your password or verification codes.</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark"><Shield size={22} /></div>
+          <div>
+            <div className="brand-name">Cyber<span>X</span> OSINT</div>
+            <div className="brand-sub">INTELLIGENCE WORKSPACE</div>
+          </div>
+        </div>
+        <div className="nav-label">WORKSPACE</div>
+        <div className="nav-list">
+          {nav.map(({ label, icon: Icon }) => (
+            <button key={label} className={"nav-item " + (page === label || (label === "All Tools" && page === "Tool") ? "active" : "")} onClick={() => navTo(label)}>
+              <Icon size={17} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+        {role === "admin" && (
+          <>
+            <div className="nav-label" style={{ marginTop: 18 }}>ADMINISTRATION</div>
+            <a className="nav-item nav-admin-link" href="/admin">
+              <Crown size={17} />
+              <span>Admin Console</span>
+              <ArrowRight size={14} style={{ marginLeft: "auto" }} />
+            </a>
+          </>
+        )}
+        <div className="sidebar-bottom">
+          <div className="sidebar-wallet">
+            <div className="sidebar-wallet-head">
+              <span><Wallet size={14} /> Wallet Balance</span>
+              <button type="button" onClick={() => navTo("Store")}>Top up</button>
+            </div>
+            <strong>₹{walletBalance.toFixed(2)}</strong>
+          </div>
+          <div className="sidebar-safe">
+            <Sparkles size={14} />
+            <p>Use public information lawfully. Respect privacy and terms.</p>
+          </div>
+        </div>
+      </aside>
+
+      <main className="main">
+        <header className="topbar">
+          <div>
+            <div className="mobile-header">
+              <div className="brand-mark" style={{ width: 34, height: 34, borderRadius: 11 }}><Shield size={18} /></div>
+              <div className="mobile-brand">Cyber<span>X</span> OSINT</div>
+            </div>
+            <div className="eyebrow">CYBERX INTELLIGENCE / {page.toUpperCase()}</div>
+            <h1 className="page-title">{page === "Tool" ? selectedTool.title : page === "Home" ? "Dashboard" : page}</h1>
+          </div>
+          <div className="top-actions">
+            {userEmail && (
+              <button type="button" className="wallet-pill" onClick={() => navTo("Store")} title="Open Wallet & Store">
+                <Coins size={15} />
+                <span>₹{walletBalance.toFixed(2)}</span>
+              </button>
+            )}
+            <button type="button" className="icon-btn" aria-label="Notifications" title="Notifications" onClick={() => void openNotifications()}>
+              <Bell size={17} />
+            </button>
+            {userEmail ? (
+              <>
+                {role === "admin" && (
+                  <a className="secondary-btn top-admin-btn" href="/admin">
+                    <Crown size={14} /> Admin
+                  </a>
+                )}
+                <button type="button" className="avatar-btn" onClick={() => navTo("Profile")} title="My Profile">
+                  {avatarUrl ? <img src={avatarUrl} alt="Profile" /> : (profileName || userEmail)[0].toUpperCase()}
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="secondary-btn" onClick={() => { setAuthMode("login"); setPage("Login"); }}>Login</button>
+                <button type="button" className="primary-btn" onClick={() => { setAuthMode("register"); setPage("Register"); }}>Register</button>
+              </>
+            )}
+          </div>
+        </header>
+
+        {page === "Home" && (
+          <>
+            <section className="welcome">
+              <div className="welcome-content">
+                <div className="eyebrow welcome-eyebrow">YOUR PUBLIC-SOURCE RESEARCH HUB</div>
+                <h2>{userEmail ? `Welcome back, ${profileName || userEmail.split("@")[0]}` : "Welcome to CyberX OSINT"}</h2>
+                <p>Analyze public domains, DNS records, IP metadata, and curated intelligence utilities in one clean, privacy-first workspace.</p>
+                <div className="welcome-actions">
+                  <button type="button" className="welcome-cta" onClick={() => navTo("All Tools")}>
+                    Explore Tools <ArrowRight size={15} />
+                  </button>
+                  <button type="button" className="welcome-ghost" onClick={() => navTo("Store")}>
+                    <Wallet size={15} /> Manage Wallet
+                  </button>
+                </div>
+              </div>
+              <div className="welcome-tag"><span className="status-dot" /> SYSTEM READY</div>
+            </section>
+
+            <section className="stats stats-4">
+              <div className="stat-card">
+                <div className="stat-icon"><LayoutGrid size={20} /></div>
+                <div>
+                  <div className="stat-label">AVAILABLE TOOLS</div>
+                  <div className="stat-value">{visibleTools.length.toString().padStart(2, "0")}</div>
+                </div>
+              </div>
+              <div className="stat-card">
+                <div className="stat-icon"><History size={20} /></div>
+                <div>
+                  <div className="stat-label">YOUR SEARCHES</div>
+                  <div className="stat-value">{history.length.toString().padStart(2, "0")}</div>
+                </div>
+              </div>
+              <div className="stat-card">
+                <div className="stat-icon"><ShieldCheck size={20} /></div>
+                <div>
+                  <div className="stat-label">PRIVACY MODE</div>
+                  <div className="stat-value stat-value-sm">Protected</div>
+                </div>
+              </div>
+              <div className="stat-card stat-card-click" onClick={() => navTo("Store")} role="button" tabIndex={0} onKeyDown={e => { if (e.key === "Enter") navTo("Store"); }}>
+                <div className="stat-icon"><Coins size={20} /></div>
+                <div>
+                  <div className="stat-label">WALLET BALANCE</div>
+                  <div className="stat-value">₹{walletBalance.toFixed(2)}</div>
+                </div>
+              </div>
+            </section>
+
+            <div className="section-head">
+              <h3>Quick Tools</h3>
+              <button type="button" className="text-link" onClick={() => navTo("All Tools")}>View all ({visibleTools.length}) <ArrowRight size={14} style={{ verticalAlign: "middle" }} /></button>
+            </div>
+            {visibleTools.length ? (
+              <div className="tool-grid">
+                {visibleTools.slice(0, 6).map(item => {
+                  const Icon = item.icon;
+                  const price = Number(getDbTool(item.key)?.price_inr || 0);
+                  return (
+                    <button type="button" className="tool-card" key={item.key} onClick={() => goTool(item.key)}>
+                      <div className="tool-card-top">
+                        <div className="tool-icon"><Icon size={21} /></div>
+                        <span className={"price-pill " + (price > 0 ? "paid" : "free")}>{formatPriceBadge(price)}</span>
+                      </div>
+                      <span className="tool-cat">{item.category}</span>
+                      <strong>{item.title}</strong>
+                      <small>{item.description}</small>
+                      <span className="tool-launch">Launch tool <ArrowRight size={13} /></span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="panel empty">No tools are enabled yet. Check back soon or contact the administrator.</div>
+            )}
+
+            <section className="premium">
+              <div>
+                <h3><Crown size={17} style={{ verticalAlign: "middle", marginRight: 7, color: "#ffd66b" }} /> CyberX Research Suite</h3>
+                <p>Redeem bonus codes, review your wallet ledger, or explore the isolated payment sandbox.</p>
+              </div>
+              <button type="button" className="primary-btn" onClick={() => navTo("Store")}>Open Store</button>
+            </section>
+
+            <div className="section-head">
+              <h3>Recent Activity</h3>
+              <button type="button" className="text-link" onClick={() => navTo("History")}>Full history <ArrowRight size={14} style={{ verticalAlign: "middle" }} /></button>
+            </div>
+            {history.length ? (
+              <div className="tool-list">
+                {history.slice(0, 4).map((item, i) => (
+                  <button type="button" className="tool-row" key={i} onClick={() => goTool(item.slug, item.query)}>
+                    <div className="tool-icon"><Clock3 size={18} /></div>
+                    <span>
+                      <strong>{resolveHistoryTitle(item)}</strong>
+                      <small>{item.query} · {item.date}</small>
+                    </span>
+                    <ChevronRight size={17} />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="panel empty">Your recent research will appear here after your first lookup.</div>
+            )}
+          </>
+        )}
+
+        {page === "All Tools" && (
+          <>
+            <div className="tools-toolbar">
+              <div className="search-box">
+                <Search size={17} />
+                <input
+                  value={toolSearch}
+                  onChange={e => setToolSearch(e.target.value)}
+                  placeholder="Search tools by name, category or description…"
+                  aria-label="Search tools"
+                />
+                {toolSearch && (
+                  <button type="button" className="search-clear" onClick={() => setToolSearch("")} aria-label="Clear search">
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
+              <div className="chip-row" role="tablist" aria-label="Filter by category">
+                {toolCategories.map(cat => (
+                  <button
+                    key={cat}
+                    type="button"
+                    role="tab"
+                    aria-selected={toolCategory === cat}
+                    className={"filter-chip " + (toolCategory === cat ? "active" : "")}
+                    onClick={() => setToolCategory(cat)}
+                  >
+                    {cat}
+                  </button>
+                ))}
               </div>
             </div>
-            <div className="api-result-grid">
-              {typeof responsePayload==="string" ? (
-                <article className="api-field-card api-single-value">
-                  <div className="api-field-label">Response text</div>
-                  <pre className="api-text-response">{responsePayload || "The API returned an empty response."}</pre>
-                </article>
-              ) : Array.isArray(responsePayload) ? (
-                responsePayload.length ? responsePayload.map((value,index)=>(
-                  <article className="api-field-card" key={index}>
-                    <div className="api-field-label">Result {index+1}</div>
-                    {value===null||value===undefined ? <div className="api-field-value api-muted">—</div> :
-                      typeof value==="object" ? <pre className="api-nested-value">{JSON.stringify(value,null,2)}</pre> :
-                      <div className="api-field-value">{String(value)}</div>}
-                  </article>
-                )) : <article className="api-field-card api-single-value"><div className="api-field-value api-muted">The API returned an empty list.</div></article>
-              ) : responsePayload && typeof responsePayload==="object" ? (
-                Object.entries(responsePayload as Record<string,unknown>).length ? Object.entries(responsePayload as Record<string,unknown>).map(([key,value])=>(
-                  <article className="api-field-card" key={key}>
-                    <div className="api-field-label">{key.replace(/[_-]/g," ")}</div>
-                    {value===null||value===undefined ? <div className="api-field-value api-muted">—</div> :
-                      typeof value==="object" ? <pre className="api-nested-value">{JSON.stringify(value,null,2)}</pre> :
-                      <div className="api-field-value">{String(value)}</div>}
-                  </article>
-                )) : <article className="api-field-card api-single-value"><div className="api-field-value api-muted">The API returned an empty object.</div></article>
+
+            {filteredTools.length ? (
+              <div className="tool-grid">
+                {filteredTools.map(item => {
+                  const Icon = item.icon;
+                  const price = Number(getDbTool(item.key)?.price_inr || 0);
+                  return (
+                    <button type="button" className="tool-card" key={item.key} onClick={() => goTool(item.key)}>
+                      <div className="tool-card-top">
+                        <div className="tool-icon"><Icon size={21} /></div>
+                        <span className={"price-pill " + (price > 0 ? "paid" : "free")}>{formatPriceBadge(price)}</span>
+                      </div>
+                      <span className="tool-cat">{item.category}</span>
+                      <strong>{item.title}</strong>
+                      <small>{item.description}</small>
+                      <span className="tool-launch">Open workspace <ArrowRight size={13} /></span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="panel empty">
+                {visibleTools.length ? "No tools match your search or selected category." : "No tools are enabled by the administrator yet."}
+              </div>
+            )}
+            <div className="notice" style={{ marginTop: 18 }}>
+              Only tools enabled by the administrator are shown. CyberX does not offer private-person tracking, account intrusion, password discovery, or leaked personal-data searches.
+            </div>
+          </>
+        )}
+
+        {page === "Tool" && (
+          <div className="content-panel">
+            <div className="page-topline">
+              <button type="button" className="back-btn" onClick={() => navTo("All Tools")} aria-label="Back to tools"><ArrowLeft size={19} /></button>
+              <div>
+                <strong>{selectedTool.title}</strong>
+                <div className="notice" style={{ margin: 0 }}>{selectedTool.description}</div>
+              </div>
+            </div>
+            <div className="tool-icon" style={{ width: 58, height: 58, marginTop: 22 }}><PageIcon size={28} /></div>
+            <div className="notice tool-meta-bar">
+              {role === "admin" ? (
+                <span><Crown size={13} /> Admin mode — unlimited queries</span>
               ) : (
-                <article className="api-field-card api-single-value">
-                  <div className="api-field-label">Response value</div>
-                  <div className="api-field-value">{responsePayload===null||responsePayload===undefined?"No response content":String(responsePayload)}</div>
-                </article>
+                <>
+                  <span>Cost: <b>{formatPriceBadge(currentToolPrice)}</b> / successful query</span>
+                  <span>·</span>
+                  <span>Wallet: <b>₹{walletBalance.toFixed(2)}</b></span>
+                </>
               )}
             </div>
-            <details className="api-raw-details">
-              <summary>View raw JSON response</summary>
-              <div className="api-json-toolbar"><small>Original payload · formatted JSON</small><button className="secondary-btn" type="button" onClick={()=>{void navigator.clipboard?.writeText(JSON.stringify(result,null,2));}}><Copy size={13}/> Copy</button></div>
-              <pre>{JSON.stringify(result,null,2)}</pre>
-            </details>
-          </section>
+            <label className="field-label">
+              {getDbTool(tool)?.input_label || (
+                tool === "ip" ? "Enter public IP address" :
+                tool === "domain" || tool === "dns" ? "Enter domain name" :
+                tool === "email" || tool === "breach" ? "Enter email address" :
+                tool === "username" || tool === "social" ? "Enter public username" :
+                tool === "image" ? "Enter public image URL" :
+                "Enter website URL"
+              )}
+            </label>
+            <div className="form-row">
+              <input
+                className="field"
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder={
+                  tool === "ip" ? "8.8.8.8" :
+                  tool === "domain" || tool === "dns" ? "example.com" :
+                  tool === "email" || tool === "breach" ? "name@example.com" :
+                  tool === "username" || tool === "social" ? "public_username" :
+                  "https://example.com"
+                }
+                onKeyDown={e => { if (e.key === "Enter") void runTool(); }}
+              />
+              {query && (
+                <button type="button" className="icon-clear-btn" onClick={() => setQuery("")} aria-label="Clear query">
+                  <X size={16} />
+                </button>
+              )}
+              <button type="button" className="primary-btn" disabled={busy || !query.trim()} onClick={() => void runTool()}>
+                {busy ? <><span className="btn-spinner" /> Checking…</> : <>{tool === "ip" || tool === "dns" ? "Lookup" : tool === "domain" || tool === "url" ? "Analyze" : "Check"} <ArrowRight size={15} /></>}
+              </button>
+            </div>
+
+            {error && (
+              <div className="alert-banner error" role="alert">
+                <AlertCircle size={16} />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {needDeposit && (
+              <div className="deposit-alert" role="alert">
+                <strong><Wallet size={16} /> Wallet balance is too low</strong>
+                <p>
+                  This query costs <b>₹{needDeposit.required.toFixed(2)}</b> and your wallet has <b>₹{needDeposit.balance.toFixed(2)}</b>.
+                  Add at least <b>₹{Math.max(0, needDeposit.required - needDeposit.balance).toFixed(2)}</b> more to continue.
+                </p>
+                <button type="button" className="primary-btn" onClick={() => {
+                  const shortfall = Math.max(0, needDeposit.required - needDeposit.balance);
+                  setStoreShortfall(shortfall);
+                  navTo("Store");
+                }}>
+                  Go to Wallet & Redeem <ArrowRight size={15} />
+                </button>
+              </div>
+            )}
+
+            {result !== null && (
+              <section className="api-result-panel" aria-live="polite">
+                <div className="api-result-heading">
+                  <div>
+                    <span className="api-result-kicker">LIVE API RESULT</span>
+                    <h3><CheckCircle2 size={19} /> {selectedTool.title} response</h3>
+                    <small>
+                      {Array.isArray(responsePayload)
+                        ? `${responsePayload.length} results`
+                        : responsePayload && typeof responsePayload === "object"
+                        ? `${Object.keys(responsePayload as Record<string, unknown>).length} data fields`
+                        : "Original API response"}
+                    </small>
+                  </div>
+                  <div className="api-result-actions">
+                    <button className="secondary-btn" type="button" onClick={() => void copyResultJson()}>
+                      {copiedJson ? <><Check size={14} /> Copied!</> : <><Copy size={14} /> Copy JSON</>}
+                    </button>
+                    <button className="secondary-btn" type="button" onClick={downloadResultJson}>
+                      <Download size={14} /> Download
+                    </button>
+                  </div>
+                </div>
+                <div className="api-result-grid">
+                  {typeof responsePayload === "string" ? (
+                    <article className="api-field-card api-single-value">
+                      <div className="api-field-label">Response text</div>
+                      <pre className="api-text-response">{responsePayload || "The API returned an empty response."}</pre>
+                    </article>
+                  ) : Array.isArray(responsePayload) ? (
+                    responsePayload.length ? responsePayload.map((value, index) => (
+                      <article className="api-field-card" key={index}>
+                        <div className="api-field-label">Result {index + 1}</div>
+                        {value === null || value === undefined ? (
+                          <div className="api-field-value api-muted">—</div>
+                        ) : typeof value === "object" ? (
+                          <pre className="api-nested-value">{JSON.stringify(value, null, 2)}</pre>
+                        ) : (
+                          <div className="api-field-value">{String(value)}</div>
+                        )}
+                      </article>
+                    )) : (
+                      <article className="api-field-card api-single-value">
+                        <div className="api-field-value api-muted">The API returned an empty list.</div>
+                      </article>
+                    )
+                  ) : responsePayload && typeof responsePayload === "object" ? (
+                    Object.entries(responsePayload as Record<string, unknown>).length ? (
+                      Object.entries(responsePayload as Record<string, unknown>).map(([key, value]) => {
+                        if (isLinkPairList(value)) {
+                          return (
+                            <article className="api-field-card api-single-value" key={key}>
+                              <div className="api-field-label">{key.replace(/([A-Z])/g, " $1").replace(/[_-]/g, " ")}</div>
+                              <div className="result-link-grid">
+                                {value.map(([label, url]) => (
+                                  <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="result-link-card">
+                                    <span>{label}</span>
+                                    <ExternalLink size={14} />
+                                  </a>
+                                ))}
+                              </div>
+                            </article>
+                          );
+                        }
+                        if (key === "records" && isDnsRecordGroups(value)) {
+                          return (
+                            <article className="api-field-card api-single-value" key={key}>
+                              <div className="api-field-label">DNS Records</div>
+                              <div className="dns-groups">
+                                {value.map(group => (
+                                  <div className="dns-group" key={group.type}>
+                                    <div className="dns-type">{group.type}</div>
+                                    {group.records.length ? (
+                                      <div className="dns-values">
+                                        {group.records.map((rec, i) => (
+                                          <div className="dns-value" key={i}>
+                                            <code>{rec.value}</code>
+                                            {rec.ttl !== undefined && <small>TTL {rec.ttl}s</small>}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <div className="api-muted" style={{ fontSize: 12 }}>No records found</div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </article>
+                          );
+                        }
+                        return (
+                          <article className="api-field-card" key={key}>
+                            <div className="api-field-label">{key.replace(/([A-Z])/g, " $1").replace(/[_-]/g, " ")}</div>
+                            {value === null || value === undefined ? (
+                              <div className="api-field-value api-muted">—</div>
+                            ) : typeof value === "object" ? (
+                              <pre className="api-nested-value">{JSON.stringify(value, null, 2)}</pre>
+                            ) : (
+                              <div className="api-field-value">{String(value)}</div>
+                            )}
+                          </article>
+                        );
+                      })
+                    ) : (
+                      <article className="api-field-card api-single-value">
+                        <div className="api-field-value api-muted">The API returned an empty object.</div>
+                      </article>
+                    )
+                  ) : (
+                    <article className="api-field-card api-single-value">
+                      <div className="api-field-label">Response value</div>
+                      <div className="api-field-value">{responsePayload === null || responsePayload === undefined ? "No response content" : String(responsePayload)}</div>
+                    </article>
+                  )}
+                </div>
+                <details className="api-raw-details">
+                  <summary>View raw JSON response</summary>
+                  <div className="api-json-toolbar">
+                    <small>Original payload · formatted JSON</small>
+                    <button className="secondary-btn" type="button" onClick={() => void copyResultJson()}>
+                      {copiedJson ? <><Check size={13} /> Copied!</> : <><Copy size={13} /> Copy</>}
+                    </button>
+                  </div>
+                  <pre>{JSON.stringify(result, null, 2)}</pre>
+                </details>
+              </section>
+            )}
+            <p className="notice">
+              <ShieldCheck size={13} style={{ verticalAlign: "middle", marginRight: 5 }} />
+              Use only information you are authorized to access. Results may be approximate or incomplete; verify important details with primary sources.
+            </p>
+          </div>
         )}
-        <p className="notice"><ShieldCheck size={13} style={{verticalAlign:"middle",marginRight:5}}/>Use only information you are authorized to access. Results may be approximate or incomplete; verify important details with primary sources.</p>
-      </div>}
 
-      {page === "Notifications" && <div className="content-panel" style={{maxWidth:"none"}}><div className="section-head" style={{marginTop:0}}><h3>Announcements & Notifications</h3><button className="text-link" onClick={()=>navTo("Home")}>Back to dashboard</button></div>{noticeLoading ? <div className="empty">Loading announcements…</div> : announcements.length ? <div className="tool-list">{announcements.map((item,i)=><div className="tool-row" key={i}><div className="tool-icon"><Bell size={18}/></div><span><strong>{item.title}</strong><small>{item.body} · {new Date(item.created_at).toLocaleString()}</small></span></div>)}</div> : <div className="empty">No new announcements.</div>}</div>}
+        {page === "Notifications" && (
+          <div className="content-panel" style={{ maxWidth: "none" }}>
+            <div className="section-head" style={{ marginTop: 0 }}>
+              <h3><Bell size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Announcements & Updates</h3>
+              <button type="button" className="secondary-btn" onClick={() => void openNotifications()}><RefreshCw size={14} /> Refresh</button>
+            </div>
+            {noticeError && <div className="alert-banner error"><AlertCircle size={16} /><span>{noticeError}</span></div>}
+            {noticeLoading ? (
+              <div className="empty"><div className="auth-spinner" /></div>
+            ) : announcements.length ? (
+              <div className="tool-list">
+                {announcements.map((item, i) => (
+                  <article className="notice-card" key={i}>
+                    <div className="tool-icon"><Bell size={18} /></div>
+                    <div>
+                      <strong>{item.title}</strong>
+                      <p>{item.body}</p>
+                      <small>{new Date(item.created_at).toLocaleString()}</small>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className="empty">No new announcements right now.</div>
+            )}
+          </div>
+        )}
 
-      {page === "Store" && <div className="content-panel" style={{maxWidth:"none"}}>
-        <div className="section-head" style={{marginTop:0}}><h3><Store size={18} style={{verticalAlign:"middle",marginRight:8}}/>Plans & Wallet</h3><strong>Balance: ₹{walletBalance.toFixed(2)}</strong></div>
-        <div style={{padding:18,border:"1px solid #cfe2fb",borderRadius:16,background:"#f7faff",marginBottom:16}}>
-          <h3 style={{marginTop:0}}>Payment testing</h3>
-          <p className="notice">The previous manual QR upload, screenshot submission and admin-approval payment screen are disabled here. Open the isolated sandbox to test sample plan selection and UTR success/failure states. It does not collect money or activate a real plan.</p>
-          <a href="/payment-demo" className="primary-btn" style={{display:"inline-flex",alignItems:"center",justifyContent:"center",textDecoration:"none",marginTop:8}}>Open payment sandbox</a>
-        </div>
-        <div className="section-head"><h3><Gift size={18} style={{verticalAlign:"middle",marginRight:7}}/>Redeem a code</h3><strong>₹{walletBalance.toFixed(2)} wallet</strong></div>
-        <p className="notice">Enter a code shared by the administrator. Each code can be used once per account and may have a limited number of users.</p>
-        <label className="field-label">Redeem code</label><input className="field" value={redeemCode} onChange={e=>setRedeemCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g,"").slice(0,32))} placeholder="Enter your code" maxLength={32}/>
-        <button className="primary-btn" style={{marginTop:12}} disabled={redeemBusy||!redeemCode.trim()} onClick={()=>void submitRedeemCode()}>{redeemBusy?"Redeeming…":"Redeem code"}</button>
-        {redeemMessage&&<p className={redeemMessage.startsWith("Success")?"notice":"error"}>{redeemMessage}</p>}
-        <div className="section-head"><h3>Wallet transaction history</h3><span className="notice">Latest 30</span></div>
-        {walletTransactions.length?<div className="tool-list">{walletTransactions.map(item=><div className="tool-row" key={item.id}><div className="tool-icon"><Coins size={18}/></div><span><strong>{item.amount_inr>=0?"+":"−"}₹{Math.abs(Number(item.amount_inr)).toFixed(2)} · {item.transaction_type.replace("_"," ")}</strong><small>{item.description} · Balance ₹{Number(item.balance_after).toFixed(2)} · {new Date(item.created_at).toLocaleString()}</small></span></div>)}</div>:<div className="empty">Your wallet transactions will appear here.</div>}
-      </div>}
-      {page === "Support" && <div className="content-panel" style={{maxWidth:"none"}}>
-        <div className="section-head" style={{marginTop:0}}><h3><CircleHelp size={18} style={{verticalAlign:"middle",marginRight:8}}/>Support Center</h3><span className="notice">Admin assistance</span></div>
-        <p className="notice">Describe the problem you are facing. Your request will be sent privately to the administrator, and their reply will appear here.</p>
-        <label className="field-label">Issue subject</label><input className="field" value={supportSubject} onChange={e=>setSupportSubject(e.target.value)} placeholder="Example: Credits not updated" maxLength={120}/>
-        <label className="field-label">Describe your issue</label><textarea className="field" rows={5} value={supportMessage} onChange={e=>setSupportMessage(e.target.value)} placeholder="Explain what happened, including the page or feature involved…" maxLength={5000}/>
-        <button className="primary-btn" style={{marginTop:14}} disabled={supportBusy} onClick={()=>void submitSupportTicket()}>{supportBusy?"Sending…":"Send support request"}</button>
-        {supportNotice&&<p className={supportNotice.includes("sent")?"notice":"error"}>{supportNotice}</p>}
-        <div className="section-head"><h3>My support requests</h3><button className="text-link" onClick={()=>void loadSupportTickets()}>Refresh</button></div>
-        {supportTickets.length?<div className="tool-list">{supportTickets.map(ticket=><article className="content-panel" key={ticket.id} style={{maxWidth:"none",marginBottom:10}}>
-          <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"center"}}><strong>{ticket.subject}</strong><span style={{fontSize:11,fontWeight:700,color:"#1261b7"}}>{ticket.status.replace("_"," ")}</span></div>
-          <p style={{whiteSpace:"pre-wrap",fontSize:13,lineHeight:1.6}}>{ticket.message}</p><small className="notice">{new Date(ticket.created_at).toLocaleString()}</small>
-          {ticket.admin_reply&&<div style={{marginTop:12,padding:13,borderRadius:12,background:"#edf6ff",border:"1px solid #d6e9ff"}}><strong>Administrator reply</strong><p style={{whiteSpace:"pre-wrap",marginBottom:0,fontSize:13,lineHeight:1.6}}>{ticket.admin_reply}</p></div>}
-        </article>)}</div>:<div className="empty">You have not contacted support yet.</div>}
-      </div>}
-      {page === "History" && <div className="content-panel" style={{maxWidth:"none"}}><div className="section-head" style={{marginTop:0}}><h3>Search history</h3><button className="text-link" onClick={()=>void clearHistory()}>Clear history</button></div>{history.length? <div className="tool-list">{history.map((item,i)=><div className="tool-row" key={i}><div className="tool-icon"><Clock3 size={18}/></div><span><strong>{item.title}</strong><small>{item.query} · {item.date}</small></span></div>)}</div>:<div className="empty">No searches yet. Your activity will show here.</div>}</div>}
+        {page === "Store" && (
+          <div className="store-grid">
+            <section className="wallet-hero">
+              <div>
+                <span className="eyebrow welcome-eyebrow">AVAILABLE BALANCE</span>
+                <div className="wallet-hero-amount">₹{walletBalance.toFixed(2)}</div>
+                <p>Used automatically when running paid research tools. Failed queries are refunded instantly.</p>
+              </div>
+              <a href="/payment-demo" className="welcome-cta">
+                <Sparkles size={15} /> Open Payment Sandbox
+              </a>
+            </section>
 
-      {page === "Profile" && <><div className="profile-card"><div className="profile-avatar">{avatarUrl?<img src={avatarUrl} alt="Profile" style={{width:"100%",height:"100%",borderRadius:"50%",objectFit:"cover"}}/>:<User size={26}/>}</div><div><strong>{profileName || userEmail?.split("@")[0] || "Guest workspace"}</strong><div className="notice" style={{margin:0}}>{userEmail||"Not signed in"}</div></div></div><div className="content-panel"><h3 style={{marginTop:0}}>Edit Profile</h3>{userEmail ? <><label className="field-label">Profile image</label><input className="field" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(file)void uploadAvatar(file);}}/><label className="field-label">Name</label><input className="field" value={profileName} onChange={e=>setProfileName(e.target.value)} maxLength={60}/><label className="field-label">Username</label><input className="field" value={username} onChange={e=>setUsername(e.target.value.replace(/[^a-zA-Z0-9_]/g,"").slice(0,24))} placeholder="your_username" maxLength={24}/><label className="field-label">Bio</label><textarea className="field" value={profileBio} onChange={e=>setProfileBio(e.target.value)} maxLength={240} rows={4}/><div className="stats" style={{marginTop:16}}><div className="stat-card"><div className="stat-label">CURRENT PLAN</div><div className="stat-value">{planName}</div><small>{planExpires?new Date(planExpires).toLocaleDateString():"No expiry"}</small></div><div className="stat-card"><div className="stat-label">WALLET BALANCE</div><div className="stat-value">₹{walletBalance.toFixed(2)}</div></div></div><div className="content-panel" style={{marginTop:16}}><h3><Gift size={18} style={{verticalAlign:"middle",marginRight:6}}/>Referral Program</h3><p className="notice">No referral link: {referralRewards.signup} credits. With your referral link: new member gets {referralRewards.referred} credits and you get {referralRewards.referrer} credits after email verification.</p><label className="field-label">Your personal invite link</label><div className="form-row"><input className="field" value={referralCode?referralInviteUrl():"Generating referral link…"} readOnly/><button className="secondary-btn" disabled={!referralCode} onClick={()=>void copyReferralInvite()}><Copy size={14}/> Copy</button></div><div className="form-row" style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:12}}><button className="secondary-btn" disabled={!referralCode} onClick={()=>void shareReferral("whatsapp")}><MessageCircle size={15}/> WhatsApp</button><button className="secondary-btn" disabled={!referralCode} onClick={()=>void shareReferral("instagram")}><Instagram size={15}/> Instagram</button><button className="secondary-btn" disabled={!referralCode} onClick={()=>void shareReferral("facebook")}><Facebook size={15}/> Facebook</button><button className="secondary-btn" disabled={!referralCode} onClick={()=>void shareReferral("telegram")}><Send size={15}/> Telegram</button></div>{referralShareMessage&&<p className="notice">{referralShareMessage}</p>}<div className="stats"><div className="stat-card"><div className="stat-label">REFERRALS</div><div className="stat-value">{referralCount}</div></div><div className="stat-card"><div className="stat-label">CREDITS EARNED</div><div className="stat-value">{referralCredits}</div></div></div></div><button className="primary-btn" style={{marginTop:16}} disabled={profileSaving} onClick={()=>void saveProfile()}><Save size={15} style={{verticalAlign:"middle",marginRight:6}}/>{profileSaving?"Saving…":"Save profile"}</button>{profileMessage&&<p className={profileMessage.includes("successfully")?"notice":"error"}>{profileMessage}</p>}<button className="secondary-btn" style={{marginLeft:8}} onClick={logout}><LogOut size={15} style={{verticalAlign:"middle",marginRight:6}}/>Logout</button></> : <><p className="notice">Sign in or create an account to edit your profile and sync history.</p><button className="primary-btn" onClick={()=>{setAuthMode("login");setPage("Login");}}>Login</button><button className="secondary-btn" style={{marginLeft:8}} onClick={()=>{setAuthMode("register");setPage("Register");}}>Register</button></>}</div></>}
+            {storeShortfall !== null && storeShortfall > 0 && (
+              <div className="deposit-alert" role="status">
+                <strong><AlertCircle size={16} /> You need ₹{storeShortfall.toFixed(2)} more to run your selected tool</strong>
+                <p>Redeem a wallet bonus code below, or contact support via the Support Center if you need assistance.</p>
+              </div>
+            )}
 
-      {page === "Settings" && <div className="content-panel"><h3 style={{marginTop:0}}>Settings & Privacy</h3><div className="tool-row"><div className="tool-icon"><ShieldCheck size={19}/></div><span><strong>Privacy-first research</strong><small>Only public technical information tools are enabled.</small></span><CheckCircle2 color="#12a56a"/></div><div className="tool-row"><div className="tool-icon"><Database size={19}/></div><span><strong>Data storage</strong><small>Signed-in search history is saved securely to your Firebase account.</small></span></div><div className="tool-row"><div className="tool-icon"><LockKeyhole size={19}/></div><span><strong>Authentication</strong><small>{backend?"Firebase is configured. You stay signed in on this device until you press Logout.":"Firebase is not configured yet."}</small></span></div><div className="notice">To enable authentication, set the two public Firebase environment variables shown in .env.example. Never expose a service-role key in client-side code.</div><button className="secondary-btn" style={{marginTop:16}} onClick={()=>navTo("Profile")}>Account settings</button></div>}
-    </main>
+            <div className="store-two-col">
+              <section className="content-panel" style={{ maxWidth: "none" }}>
+                <div className="section-head" style={{ marginTop: 0 }}>
+                  <h3><Gift size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Redeem a code</h3>
+                </div>
+                <p className="notice" style={{ marginTop: 0 }}>Enter a code shared by the administrator. Each code can be used once per account.</p>
+                <label className="field-label">Redeem code</label>
+                <div className="form-row">
+                  <input
+                    className="field mono-input"
+                    value={redeemCode}
+                    onChange={e => setRedeemCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 32))}
+                    placeholder="CYBERX-100"
+                    maxLength={32}
+                    onKeyDown={e => { if (e.key === "Enter") void submitRedeemCode(); }}
+                  />
+                  <button type="button" className="primary-btn" disabled={redeemBusy || !redeemCode.trim()} onClick={() => void submitRedeemCode()}>
+                    {redeemBusy ? "Redeeming…" : "Redeem"}
+                  </button>
+                </div>
+                {redeemMessage && (
+                  <div className={"alert-banner " + (redeemOk ? "success" : "error")}>
+                    {redeemOk ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+                    <span>{redeemMessage}</span>
+                  </div>
+                )}
+              </section>
 
-    <nav className="mobile-nav">{[{label:"Home",icon:Home},{label:"Tools",icon:LayoutGrid},{label:"Store",icon:Store},{label:"Support",icon:CircleHelp},{label:"Profile",icon:User}].map(({label,icon:Icon})=><button key={label} className={(page===label||(label==="Tools"&&page==="All Tools")||(label==="Tools"&&page==="Tool")?"active":"")} onClick={()=>navTo(label==="Tools"?"All Tools":label)}><Icon/><span>{label}</span></button>)}</nav>
-  </div>;
+              <section className="content-panel sandbox-card" style={{ maxWidth: "none" }}>
+                <div className="section-head" style={{ marginTop: 0 }}>
+                  <h3><ShieldCheck size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Payment Testing</h3>
+                  <span className="status-pill neutral">Sandbox</span>
+                </div>
+                <p className="notice" style={{ marginTop: 0 }}>
+                  Manual QR uploads and screenshot approvals are disabled in this workspace. Use the isolated sandbox to preview sample plans and test UTR verification states without collecting money.
+                </p>
+                <a href="/payment-demo" className="secondary-btn" style={{ display: "inline-flex", alignItems: "center", gap: 7, marginTop: 12, textDecoration: "none", padding: "11px 16px" }}>
+                  Launch Payment Sandbox <ArrowRight size={15} />
+                </a>
+              </section>
+            </div>
+
+            <section className="content-panel" style={{ maxWidth: "none" }}>
+              <div className="section-head" style={{ marginTop: 0 }}>
+                <h3><Clock3 size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Wallet Transaction History</h3>
+                <button type="button" className="secondary-btn" onClick={() => void loadWalletLedger()} style={{ padding: "8px 12px", fontSize: 12 }}>
+                  <RefreshCw size={13} /> Refresh
+                </button>
+              </div>
+              {ledgerLoading ? (
+                <div className="empty"><div className="auth-spinner" /></div>
+              ) : walletTransactions.length ? (
+                <div className="ledger-list">
+                  {walletTransactions.map(item => {
+                    const isCredit = Number(item.amount_inr) >= 0;
+                    return (
+                      <div className="ledger-row" key={item.id}>
+                        <div className={"ledger-icon " + (isCredit ? "credit" : "debit")}>
+                          <Coins size={17} />
+                        </div>
+                        <div className="ledger-main">
+                          <strong>{item.description || item.transaction_type.replaceAll("_", " ")}</strong>
+                          <small>{item.transaction_type.replaceAll("_", " ")} · {new Date(item.created_at).toLocaleString()}</small>
+                        </div>
+                        <div className="ledger-amount">
+                          <span className={isCredit ? "amt-pos" : "amt-neg"}>
+                            {isCredit ? "+" : "−"}₹{Math.abs(Number(item.amount_inr)).toFixed(2)}
+                          </span>
+                          <small>Bal: ₹{Number(item.balance_after).toFixed(2)}</small>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="empty">Your wallet transactions will appear here.</div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {page === "Support" && (
+          <div className="store-grid">
+            <section className="content-panel" style={{ maxWidth: "none" }}>
+              <div className="section-head" style={{ marginTop: 0 }}>
+                <h3><CircleHelp size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Contact Support</h3>
+                <span className="status-pill ok">Admin Assistance</span>
+              </div>
+              <p className="notice" style={{ marginTop: 0 }}>Describe the issue you are facing. Your request is private and only visible to you and the administrator.</p>
+              <label className="field-label">Issue subject</label>
+              <input className="field" value={supportSubject} onChange={e => setSupportSubject(e.target.value)} placeholder="Example: Tool response error or wallet question" maxLength={120} />
+              <label className="field-label">Describe your issue</label>
+              <textarea className="field" rows={4} value={supportMessage} onChange={e => setSupportMessage(e.target.value)} placeholder="Explain what happened, including the page or tool involved…" maxLength={5000} />
+              <button type="button" className="primary-btn" style={{ marginTop: 14 }} disabled={supportBusy} onClick={() => void submitSupportTicket()}>
+                {supportBusy ? "Sending…" : <><Send size={14} /> Send support request</>}
+              </button>
+              {supportNotice && (
+                <div className={"alert-banner " + (supportOk ? "success" : "error")}>
+                  {supportOk ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+                  <span>{supportNotice}</span>
+                </div>
+              )}
+            </section>
+
+            <section className="content-panel" style={{ maxWidth: "none" }}>
+              <div className="section-head" style={{ marginTop: 0 }}>
+                <h3>My Support Requests</h3>
+                <button type="button" className="secondary-btn" onClick={() => void loadSupportTickets()} style={{ padding: "8px 12px", fontSize: 12 }}>
+                  <RefreshCw size={13} /> Refresh
+                </button>
+              </div>
+              {supportLoading ? (
+                <div className="empty"><div className="auth-spinner" /></div>
+              ) : supportTickets.length ? (
+                <div className="ticket-list">
+                  {supportTickets.map(ticket => (
+                    <article className="ticket-card" key={ticket.id}>
+                      <div className="ticket-head">
+                        <strong>{ticket.subject}</strong>
+                        <span className={"status-pill " + (ticket.status === "closed" ? "neutral" : ticket.status === "in_progress" ? "ok" : "warn")}>
+                          {ticket.status.replaceAll("_", " ")}
+                        </span>
+                      </div>
+                      <p className="ticket-body">{ticket.message}</p>
+                      <small className="notice" style={{ marginTop: 6 }}>{new Date(ticket.created_at).toLocaleString()}</small>
+                      {ticket.admin_reply && (
+                        <div className="ticket-reply">
+                          <strong><ShieldCheck size={14} /> Administrator reply</strong>
+                          <p>{ticket.admin_reply}</p>
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty">You have not contacted support yet.</div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {page === "History" && (
+          <div className="content-panel" style={{ maxWidth: "none" }}>
+            <div className="section-head" style={{ marginTop: 0 }}>
+              <h3>Search History ({history.length})</h3>
+              {history.length > 0 && (
+                confirmClearHistory ? (
+                  <div className="inline-confirm">
+                    <span>Clear all history?</span>
+                    <button type="button" className="danger-btn" onClick={() => void clearHistory()}>Yes, clear</button>
+                    <button type="button" className="secondary-btn" onClick={() => setConfirmClearHistory(false)}>Cancel</button>
+                  </div>
+                ) : (
+                  <button type="button" className="secondary-btn" onClick={() => setConfirmClearHistory(true)} style={{ padding: "8px 12px", fontSize: 12 }}>
+                    <Trash2 size={13} /> Clear history
+                  </button>
+                )
+              )}
+            </div>
+            {history.length > 0 && (
+              <div className="search-box" style={{ marginBottom: 14 }}>
+                <Search size={16} />
+                <input
+                  value={historySearch}
+                  onChange={e => setHistorySearch(e.target.value)}
+                  placeholder="Filter history by tool or query…"
+                />
+                {historySearch && (
+                  <button type="button" className="search-clear" onClick={() => setHistorySearch("")}><X size={15} /></button>
+                )}
+              </div>
+            )}
+            {filteredHistory.length ? (
+              <div className="tool-list">
+                {filteredHistory.map((item, i) => (
+                  <button type="button" className="tool-row" key={i} onClick={() => goTool(item.slug, item.query)}>
+                    <div className="tool-icon"><Clock3 size={18} /></div>
+                    <span>
+                      <strong>{resolveHistoryTitle(item)}</strong>
+                      <small>{item.query} · {item.date}</small>
+                    </span>
+                    <span className="rerun-tag">Run again</span>
+                    <ChevronRight size={17} />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="empty">{history.length ? "No history entries match your filter." : "No searches yet. Your activity will show here."}</div>
+            )}
+          </div>
+        )}
+
+        {page === "Profile" && (
+          <div className="store-grid">
+            <div className="profile-card">
+              <div className="profile-avatar">
+                {avatarUrl ? <img src={avatarUrl} alt="Profile" /> : <User size={26} />}
+              </div>
+              <div className="profile-head-meta">
+                <strong>{profileName || userEmail?.split("@")[0] || "Guest workspace"}</strong>
+                <div className="notice" style={{ margin: "2px 0 0" }}>{userEmail || "Not signed in"}</div>
+                <div className="profile-badges">
+                  <span className="status-pill ok">{planName}</span>
+                  {role === "admin" && <span className="status-pill warn">Administrator</span>}
+                </div>
+              </div>
+              {userEmail && (
+                <button type="button" className="secondary-btn profile-logout-btn" onClick={() => void logout()}>
+                  <LogOut size={14} /> Logout
+                </button>
+              )}
+            </div>
+
+            {userEmail ? (
+              <>
+                <div className="stats stats-2">
+                  <div className="stat-card">
+                    <div className="stat-icon"><Crown size={20} /></div>
+                    <div>
+                      <div className="stat-label">CURRENT PLAN</div>
+                      <div className="stat-value stat-value-sm">{planName}</div>
+                      <small className="stat-sub">{planExpires ? "Expires " + new Date(planExpires).toLocaleDateString() : "No expiry"}</small>
+                    </div>
+                  </div>
+                  <div className="stat-card">
+                    <div className="stat-icon"><Wallet size={20} /></div>
+                    <div>
+                      <div className="stat-label">WALLET BALANCE</div>
+                      <div className="stat-value">₹{walletBalance.toFixed(2)}</div>
+                      <small className="stat-sub">Available for paid queries</small>
+                    </div>
+                  </div>
+                </div>
+
+                <section className="content-panel" style={{ maxWidth: "none" }}>
+                  <h3 style={{ marginTop: 0 }}><Edit3 size={17} style={{ verticalAlign: "middle", marginRight: 7 }} />Edit Profile</h3>
+                  <label className="field-label">Profile photo</label>
+                  <input className="field" type="file" accept="image/png,image/jpeg,image/webp" disabled={avatarUploading} onChange={e => {
+                    const file = e.target.files?.[0];
+                    if (file) void uploadAvatar(file);
+                    e.currentTarget.value = "";
+                  }} />
+                  <div className="profile-form-grid">
+                    <div>
+                      <label className="field-label">Display name</label>
+                      <input className="field" value={profileName} onChange={e => setProfileName(e.target.value)} maxLength={60} />
+                    </div>
+                    <div>
+                      <label className="field-label">Username</label>
+                      <input className="field" value={username} onChange={e => setUsername(e.target.value.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24))} placeholder="your_username" maxLength={24} />
+                    </div>
+                  </div>
+                  <label className="field-label">Bio</label>
+                  <textarea className="field" value={profileBio} onChange={e => setProfileBio(e.target.value)} maxLength={240} rows={3} placeholder="Tell us a bit about your research focus…" />
+                  <div className="profile-actions">
+                    <button type="button" className="primary-btn" disabled={profileSaving || avatarUploading} onClick={() => void saveProfile()}>
+                      <Save size={15} /> {profileSaving ? "Saving…" : "Save profile"}
+                    </button>
+                  </div>
+                  {profileMessage && (
+                    <div className={"alert-banner " + (profileStatus === "success" ? "success" : "error")}>
+                      {profileStatus === "success" ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+                      <span>{profileMessage}</span>
+                    </div>
+                  )}
+                </section>
+
+                <section className="content-panel" style={{ maxWidth: "none" }}>
+                  <h3 style={{ marginTop: 0 }}><Gift size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Referral Program</h3>
+                  <p className="notice" style={{ marginTop: 0 }}>
+                    Normal signup: <b>{referralRewards.signup}</b> credits. With your invite link: new member gets <b>{referralRewards.referred}</b> credits and you earn <b>{referralRewards.referrer}</b> credits after email verification.
+                  </p>
+                  <label className="field-label">Your personal invite link</label>
+                  <div className="form-row">
+                    <input className="field mono-input" value={referralCode ? referralInviteUrl() : "Generating referral link…"} readOnly />
+                    <button type="button" className="secondary-btn" disabled={!referralCode} onClick={() => void copyReferralInvite()}>
+                      {referralCopied ? <><Check size={14} /> Copied!</> : <><Copy size={14} /> Copy link</>}
+                    </button>
+                  </div>
+                  <div className="share-row">
+                    <button type="button" className="secondary-btn" disabled={!referralCode} onClick={() => void shareReferral("whatsapp")}><MessageCircle size={15} /> WhatsApp</button>
+                    <button type="button" className="secondary-btn" disabled={!referralCode} onClick={() => void shareReferral("instagram")}><Instagram size={15} /> Instagram</button>
+                    <button type="button" className="secondary-btn" disabled={!referralCode} onClick={() => void shareReferral("facebook")}><Facebook size={15} /> Facebook</button>
+                    <button type="button" className="secondary-btn" disabled={!referralCode} onClick={() => void shareReferral("telegram")}><Send size={15} /> Telegram</button>
+                  </div>
+                  {referralShareMessage && <p className="notice">{referralShareMessage}</p>}
+                  <div className="stats stats-2" style={{ marginBottom: 0 }}>
+                    <div className="stat-card">
+                      <div className="stat-icon"><Users size={18} /></div>
+                      <div><div className="stat-label">REFERRALS</div><div className="stat-value">{referralCount}</div></div>
+                    </div>
+                    <div className="stat-card">
+                      <div className="stat-icon"><Coins size={18} /></div>
+                      <div><div className="stat-label">CREDITS EARNED</div><div className="stat-value">{referralCredits}</div></div>
+                    </div>
+                  </div>
+                </section>
+              </>
+            ) : (
+              <section className="content-panel" style={{ maxWidth: "none" }}>
+                <p className="notice">Sign in or create an account to edit your profile and sync research history.</p>
+                <div style={{ display: "flex", gap: 10 }}>
+                  <button type="button" className="primary-btn" onClick={() => { setAuthMode("login"); setPage("Login"); }}>Login</button>
+                  <button type="button" className="secondary-btn" onClick={() => { setAuthMode("register"); setPage("Register"); }}>Register</button>
+                </div>
+              </section>
+            )}
+          </div>
+        )}
+
+        {page === "Settings" && (
+          <div className="content-panel" style={{ maxWidth: "none" }}>
+            <h3 style={{ marginTop: 0 }}><Settings size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Settings & Privacy</h3>
+            <div className="tool-list">
+              <div className="tool-row">
+                <div className="tool-icon"><ShieldCheck size={19} /></div>
+                <span><strong>Privacy-first research</strong><small>Only public technical metadata and curated lookup utilities are enabled.</small></span>
+                <span className="status-pill ok">Active</span>
+              </div>
+              <div className="tool-row">
+                <div className="tool-icon"><Database size={19} /></div>
+                <span><strong>Cloud sync</strong><small>Signed-in search history and preferences are stored securely in Firebase.</small></span>
+                <span className={"status-pill " + (backend ? "ok" : "warn")}>{backend ? "Connected" : "Offline"}</span>
+              </div>
+              <div className="tool-row">
+                <div className="tool-icon"><LockKeyhole size={19} /></div>
+                <span><strong>Authentication</strong><small>{backend ? "Persistent session enabled. You stay signed in until you press Logout." : "Firebase is not configured yet."}</small></span>
+                <CheckCircle2 size={18} color="#10b981" />
+              </div>
+            </div>
+            <div className="notice">Use the floating palette button in the bottom-right corner to switch between 5 curated colour themes across the entire app and admin console.</div>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 18 }}>
+              <button type="button" className="primary-btn" onClick={() => navTo("Profile")}>Account settings</button>
+              <button type="button" className="secondary-btn" onClick={() => navTo("Support")}>Contact support</button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      <nav className="mobile-nav" aria-label="Primary navigation">
+        {[
+          { label: "Home", icon: Home },
+          { label: "Tools", icon: LayoutGrid },
+          { label: "Store", icon: Store },
+          { label: "Support", icon: CircleHelp },
+          { label: "Profile", icon: User }
+        ].map(({ label, icon: Icon }) => (
+          <button
+            type="button"
+            key={label}
+            className={(page === label || (label === "Tools" && (page === "All Tools" || page === "Tool")) ? "active" : "")}
+            onClick={() => navTo(label === "Tools" ? "All Tools" : label)}
+          >
+            <Icon />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
 }

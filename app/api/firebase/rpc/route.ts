@@ -170,23 +170,41 @@ export async function POST(request: Request) {
     }
 
     if (name === "admin_update_user") {
-      const id = String(args.target_user_id || "");
-      const ref = db.collection("profiles").doc(id);
-      const snap = await ref.get(); if (!snap.exists) throw new Error("User not found.");
-      const patch: Record<string, unknown> = {};
-      if (args.new_role) patch.role = args.new_role;
-      if (args.new_status) patch.status = args.new_status;
-      const delta = r2(Number(args.credit_delta || 0));
-      const now = new Date().toISOString();
-      if (delta) {
-        const next = r2(Number(snap.data()?.wallet_balance || 0) + delta);
-        if (next < 0) throw new Error("Wallet balance cannot be negative.");
-        patch.wallet_balance = next;
-        const ledger = db.collection("wallet_transactions").doc();
-        await ledger.set({ id: ledger.id, user_id: id, amount_inr: delta, balance_after: next, transaction_type: "admin_adjustment", description: String(args.credit_reason || "Admin adjustment"), created_at: now });
+      const id = String(args.target_user_id || "").trim();
+      if (!id) throw new Error("Target user ID is required.");
+      const allowedRoles = ["user", "admin"];
+      const allowedStatuses = ["active", "suspended", "banned"];
+      if (args.new_role !== undefined && args.new_role !== null && !allowedRoles.includes(String(args.new_role))) {
+        throw new Error("Invalid role. Allowed values: user, admin.");
       }
-      if (Object.keys(patch).length) await ref.update({ ...patch, updated_at: now });
-      if (args.new_role) await adminAuth().setCustomUserClaims(id, { ...(await adminAuth().getUser(id)).customClaims, admin: args.new_role === "admin" });
+      if (args.new_status !== undefined && args.new_status !== null && !allowedStatuses.includes(String(args.new_status))) {
+        throw new Error("Invalid status. Allowed values: active, suspended, banned.");
+      }
+      const delta = r2(Number(args.credit_delta || 0));
+      if (!Number.isFinite(delta) || Math.abs(delta) > 100000) {
+        throw new Error("Wallet adjustment must be between -₹100,000 and ₹100,000.");
+      }
+      const ref = db.collection("profiles").doc(id);
+      await db.runTransaction(async tx => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) throw new Error("User not found.");
+        const patch: Record<string, unknown> = {};
+        if (args.new_role) patch.role = String(args.new_role);
+        if (args.new_status) patch.status = String(args.new_status);
+        const now = new Date().toISOString();
+        if (delta) {
+          const next = r2(Number(snap.data()?.wallet_balance || 0) + delta);
+          if (next < 0) throw new Error("Wallet balance cannot be negative.");
+          patch.wallet_balance = next;
+          const ledger = db.collection("wallet_transactions").doc();
+          tx.set(ledger, { id: ledger.id, user_id: id, amount_inr: delta, balance_after: next, transaction_type: "admin_adjustment", description: String(args.credit_reason || "Admin adjustment").slice(0, 240), created_at: now });
+        }
+        if (Object.keys(patch).length) tx.update(ref, { ...patch, updated_at: now });
+      });
+      if (args.new_role) {
+        const authRecord = await adminAuth().getUser(id);
+        await adminAuth().setCustomUserClaims(id, { ...(authRecord.customClaims || {}), admin: args.new_role === "admin" });
+      }
       return json({ data: true });
     }
 

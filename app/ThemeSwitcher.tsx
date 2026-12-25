@@ -20,7 +20,12 @@ export default function ThemeSwitcher() {
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved && THEMES.some(t => t.key === saved)) setTheme(saved);
+      if (saved && THEMES.some(t => t.key === saved)) {
+        setTheme(saved);
+        document.documentElement.setAttribute("data-theme", saved);
+        const found = THEMES.find(t => t.key === saved);
+        if (found) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", found.deep);
+      }
     } catch {}
   }, []);
 
@@ -47,7 +52,7 @@ export default function ThemeSwitcher() {
       <h4>Colour theme</h4>
       <p>Applies to every button, card and the admin console.</p>
       <div className="cx-theme-list">
-        {THEMES.map(item => <button type="button" key={item.key} className="cx-theme-opt" aria-pressed={theme === item.key} onClick={() => choose(item.key)}>
+        {THEMES.map(item => <button type="button" key={item.key} className="cx-theme-opt" aria-pressed={theme === item.key} onClick={() => { choose(item.key); setOpen(false); }}>
           <span className="cx-swatch" style={{ background: "linear-gradient(135deg," + item.from + "," + item.to + ")" }} />
           {item.name}
           {theme === item.key && <Check size={16} />}

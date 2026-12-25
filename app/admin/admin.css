@@ -87,3 +87,45 @@
 .admin-top-avatar{overflow:hidden;padding:0}.admin-top-avatar img{width:100%;height:100%;display:block;object-fit:cover;border-radius:inherit}
 
 .admin-telegram-connected{display:flex;align-items:center;gap:13px;padding:15px;border:1px solid #16845a;border-radius:13px;background:rgba(16,185,129,.08)}.admin-telegram-connected-icon{width:42px;height:42px;display:grid;place-items:center;border-radius:50%;background:rgba(16,185,129,.15);color:#34d399;flex:none}.admin-telegram-connected>div:nth-child(2){display:grid;gap:5px;flex:1}.admin-telegram-connected strong{font-size:13px;color:#d8fbe9}.admin-telegram-connected small{font-size:11px;line-height:1.5;color:#9bb8ad}.admin-telegram-connected .admin-tag{white-space:nowrap}
+
+/* ---------- Executive Admin Layout & Refinements ---------- */
+/* Persistent sleek sidebar on desktop (>= 1024px), slide-out drawer below 1024px */
+@media(min-width:1024px){
+  .admin-sidebar{transform:translateX(0)!important;visibility:visible!important;width:266px!important}
+  .admin-main{margin-left:266px!important;width:calc(100% - 266px)!important;max-width:1620px!important}
+  .admin-menu-toggle,.admin-drawer-close,.admin-nav-backdrop{display:none!important}
+}
+.admin-avatar{overflow:hidden;padding:0;flex:none}
+.admin-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.admin-topbar{position:sticky;top:0;z-index:18;padding:10px 0 14px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.admin-top-actions{margin-left:auto}
+.admin-userapp-link{display:inline-flex;align-items:center;justify-content:center}
+
+.admin-message.error{background:rgba(225,29,72,.14)!important;border-color:rgba(244,63,94,.45)!important;color:#fecdd3!important}
+.admin-message.info{background:rgba(59,130,246,.14)!important;border-color:rgba(96,165,250,.45)!important;color:#dbeafe!important}
+.admin-message.success{background:rgba(16,185,129,.14)!important;border-color:rgba(52,211,153,.45)!important;color:#d1fae5!important}
+
+.admin-pw-wrap{position:relative;display:flex;align-items:center}
+.admin-pw-wrap input{padding-right:42px}
+.admin-pw-toggle{position:absolute;right:8px;width:30px;height:30px;border:0;border-radius:8px;background:transparent;color:#94a3b8;display:grid;place-items:center;cursor:pointer}
+.admin-pw-toggle:hover{color:#fff;background:rgba(255,255,255,.08)}
+.admin-otp-box{margin-top:16px;padding:16px;border:1px solid rgba(var(--t-rgb,8,120,255),.38);border-radius:14px;background:rgba(var(--t-rgb,8,120,255),.09)}
+.admin-auth-card form label{margin-top:12px}
+.admin-auth-card code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;background:rgba(255,255,255,.08);padding:1px 5px;border-radius:4px}
+
+.admin-search-clear{border:0;background:transparent;color:#94a3b8;display:grid;place-items:center;padding:4px;cursor:pointer}
+.admin-user-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px;border:1px solid rgba(var(--t-rgb,8,120,255),.22);border-radius:13px;background:rgba(0,0,0,.14)}
+.admin-chip-row{display:flex;flex-wrap:wrap;gap:7px}
+.admin-filter-chip{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#cbd5e1;border-radius:999px;padding:6px 13px;font-size:11px;font-weight:700;cursor:pointer;transition:all .15s}
+.admin-filter-chip.active{background:linear-gradient(135deg,var(--t-accent,#0878ff),var(--t-accent2,#0757e9));color:#fff;border-color:transparent}
+
+.admin-price-chip{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:rgba(var(--t-rgb,8,120,255),.18);color:var(--t-light,#35caff);font-size:9.5px;font-weight:800;margin-left:6px;vertical-align:middle;font-variant-numeric:tabular-nums}
+.admin-amt-pos{color:#34d399}
+.admin-amt-neg{color:#fb7185}
+.admin-small{display:inline-flex;align-items:center;gap:5px}
+.admin-bio-textarea{display:block;width:100%;margin-top:6px;border-radius:9px;padding:10px;background:#06152d;border:1px solid #1b477c;color:#eaf2ff;font:inherit;resize:vertical}
+
+.admin-confirm-modal{width:min(100%,440px);background:var(--t-deep,#081a35);border:1px solid rgba(var(--t-rgb,8,120,255),.45);border-radius:18px;padding:22px;box-shadow:0 28px 80px rgba(0,0,0,.6);color:#f1f5f9}
+.admin-confirm-modal h3{margin:0 0 8px;font-size:17px}
+.admin-confirm-modal p{margin:0 0 18px;font-size:13px;line-height:1.6;color:#cbd5e1}
+.admin-confirm-actions{display:flex;justify-content:flex-end;gap:9px}

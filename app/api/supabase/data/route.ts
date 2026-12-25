@@ -23,9 +23,10 @@ function cleanPayload(table: string, payload: Body["payload"]) {
   });
   return Array.isArray(payload) ? rows : rows[0];
 }
+const SAFE_COL = /^[a-zA-Z0-9_]+$/;
 function applyFilters(params: URLSearchParams, filters: Filter[] = []) {
   for (const filter of filters) {
-    if (!filter?.field || !["eq","neq","in","ilike"].includes(filter.op)) continue;
+    if (!filter?.field || !SAFE_COL.test(filter.field) || !["eq","neq","in","ilike"].includes(filter.op)) continue;
     const value = filter.op === "in"
       ? "in.(" + (Array.isArray(filter.value) ? filter.value : []).map(v => String(v).replace(/[(),"]/g, "")).join(",") + ")"
       : filter.op === "ilike" ? "ilike.*" + String(filter.value || "").replace(/[,*]/g, "") + "*"
@@ -53,7 +54,8 @@ export async function POST(request: Request) {
     if (table === "site_settings" && !isAdmin) {
       params.set("key", "in.(" + PUBLIC_SETTINGS.join(",") + ")");
     }
-    if (body.order?.length) params.set("order", body.order.map(s => s.field + "." + (s.dir === "desc" ? "desc" : "asc")).join(","));
+    const safeOrder = (body.order || []).filter(s => s && SAFE_COL.test(s.field));
+    if (safeOrder.length) params.set("order", safeOrder.map(s => s.field + "." + (s.dir === "desc" ? "desc" : "asc")).join(","));
     if (Number.isSafeInteger(body.limit) && Number(body.limit) > 0) params.set("limit", String(Math.min(Number(body.limit), 500)));
 
     let method = "GET";
@@ -63,7 +65,8 @@ export async function POST(request: Request) {
     if (body.opts?.head && action === "select") method = "HEAD";
     if (action === "insert" || action === "upsert") {
       method = "POST";
-      if (action === "upsert" && body.opts?.onConflict) params.set("on_conflict", body.opts.onConflict);
+      const onConflict = body.opts?.onConflict || (table === "site_settings" ? "key" : "");
+      if (action === "upsert" && onConflict && SAFE_COL.test(onConflict)) params.set("on_conflict", onConflict);
       path = "/rest/v1/" + table + "?" + params.toString();
       if (action === "upsert") headers.set("Prefer", "resolution=merge-duplicates,return=representation");
     } else if (action === "update") method = "PATCH";
