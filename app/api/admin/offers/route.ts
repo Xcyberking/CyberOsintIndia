@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     const badge = String(body.badge || "SPECIAL OFFER").trim().slice(0, 28) || "SPECIAL OFFER";
     const discount_text = String(body.discount_text || "").trim().slice(0, 40);
     const cta_label = String(body.cta_label || "Claim Offer").trim().slice(0, 32) || "Claim Offer";
-    const cta_target = body.cta_target === "All Tools" || body.cta_target === "Home" ? String(body.cta_target) : "Store";
+    const cta_target = "Store";
     const plan_id = String(body.plan_id || "").trim().slice(0, 120);
     const active = body.active !== false;
     const sendNotification = body.send_notification !== false;

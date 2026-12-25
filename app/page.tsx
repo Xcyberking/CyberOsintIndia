@@ -406,11 +406,26 @@ export default function HomePage() {
         setHistory([]);
       } else {
         setUserEmail(session.user.email || "");
-        setPage(prev => (prev === "Login" || prev === "Register" ? "Home" : prev));
-        Promise.resolve().then(() => {
-          void hydrateUser(session.user);
-          void loadCatalog();
-        });
+        let pendingPlan = "";
+        try {
+          pendingPlan = sessionStorage.getItem("cx_pending_plan_id") || "";
+          if (pendingPlan) sessionStorage.removeItem("cx_pending_plan_id");
+        } catch {}
+        if (pendingPlan) {
+          setPage("Store");
+          Promise.resolve().then(() => {
+            void hydrateUser(session.user);
+            void loadCatalog();
+            void loadStoreData();
+            window.setTimeout(() => { void startPlanCheckout(pendingPlan); }, 250);
+          });
+        } else {
+          setPage(prev => (prev === "Login" || prev === "Register" ? "Home" : prev));
+          Promise.resolve().then(() => {
+            void hydrateUser(session.user);
+            void loadCatalog();
+          });
+        }
       }
     });
 
@@ -927,14 +942,16 @@ export default function HomePage() {
   }
 
   async function startPlanCheckout(planId: string) {
-    if (!userEmail) {
+    if (!backend) { setQrError("Firebase is not configured."); return; }
+    const { data: { user } } = await backend.auth.getUser();
+    if (!user?.getIdToken) {
+      try { sessionStorage.setItem("cx_pending_plan_id", planId); } catch {}
       setAuthStatus("info");
-      setAuthMessage("Sign in or create an account to activate your selected plan.");
+      setAuthMessage("Sign in or create an account to generate your UPI QR and activate this plan.");
       setAuthMode("login");
       setPage("Login");
       return;
     }
-    if (!backend) { setQrError("Firebase is not configured."); return; }
     setQrBusyPlanId(planId);
     setQrError("");
     setVerifyError("");
@@ -942,8 +959,6 @@ export default function HomePage() {
     setVerifySuccess(null);
     setUtrInput("");
     try {
-      const { data: { user } } = await backend.auth.getUser();
-      if (!user?.getIdToken) throw new Error("Please sign in again to activate a plan.");
       const token = await user.getIdToken();
       const response = await fetch("/api/payments/create-session", {
         method: "POST",
@@ -954,6 +969,9 @@ export default function HomePage() {
       if (!response.ok || !body.order) throw new Error(body.error || "Could not generate UPI QR code.");
       setActiveOrder(body.order as ActivePaymentOrder);
       setRemainingSec(Math.max(0, Math.floor((Number(body.order.expires_at) - Date.now()) / 1000)));
+      window.setTimeout(() => {
+        document.getElementById("qr-checkout-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 80);
     } catch (err) {
       setQrError(err instanceof Error ? err.message : "Could not generate payment QR.");
     } finally {
@@ -1151,18 +1169,20 @@ export default function HomePage() {
   ];
 
   const openOfferAction = (offer: OfferItem) => {
-    if (offer.cta_target === "All Tools" || offer.cta_target === "Home") {
-      navTo(offer.cta_target);
-      return;
-    }
+    // Offers ALWAYS open Store and generate the linked/matching plan's UPI QR immediately.
     setPage("Store");
+    setStoreShortfall(null);
     void loadStoreData();
-    if (offer.plan_id) {
+    const offerText = `${offer.plan_name || ""} ${offer.title || ""} ${offer.description || ""}`.toLowerCase();
+    const matchedPlan =
+      (offer.plan_id ? plans.find(p => p.id === offer.plan_id) : undefined) ||
+      plans.find(p => p.name && offerText.includes(p.name.toLowerCase())) ||
+      (plans.length === 1 ? plans[0] : undefined);
+    const targetPlanId = offer.plan_id || matchedPlan?.id || "";
+    if (targetPlanId) {
       window.setTimeout(() => {
-        const el = document.getElementById("plan-card-" + offer.plan_id);
-        if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
-        void startPlanCheckout(offer.plan_id!);
-      }, 150);
+        void startPlanCheckout(targetPlanId);
+      }, 120);
     } else {
       window.setTimeout(() => {
         document.getElementById("plans-grid-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1886,7 +1906,7 @@ export default function HomePage() {
             )}
 
             {activeOrder && (
-              <section className="qr-checkout-panel" aria-live="polite">
+              <section id="qr-checkout-panel" className="qr-checkout-panel" aria-live="polite">
                 <div className="qr-checkout-head">
                   <div>
                     <span className="eyebrow">INSTANT UPI AUTO-ACTIVATION</span>
@@ -2005,7 +2025,13 @@ export default function HomePage() {
                     const isBusy = qrBusyPlanId === plan.id;
                     const tier = inferTierFromPlanName(plan.name, plan.tier);
                     return (
-                      <article id={"plan-card-" + plan.id} className={"plan-card " + (isSelected ? "selected" : "") + (plan.is_featured ? " featured" : "")} key={plan.id}>
+                      <article
+                        id={"plan-card-" + plan.id}
+                        className={"plan-card " + (isSelected ? "selected" : "") + (plan.is_featured ? " featured" : "")}
+                        style={{ cursor: "pointer" }}
+                        key={plan.id}
+                        onClick={() => { if (!qrBusyPlanId) void startPlanCheckout(plan.id); }}
+                      >
                         <div className="plan-card-head">
                           <span className={"tier-badge " + tier}>{TIER_LABEL[tier]}</span>
                           <span className="plan-duration">{plan.duration_days} Days</span>
@@ -2019,7 +2045,7 @@ export default function HomePage() {
                           className="primary-btn"
                           style={{ width: "100%", marginTop: "auto" }}
                           disabled={Boolean(qrBusyPlanId)}
-                          onClick={() => void startPlanCheckout(plan.id)}
+                          onClick={e => { e.stopPropagation(); void startPlanCheckout(plan.id); }}
                         >
                           {isBusy ? <><span className="btn-spinner" /> Generating QR…</> : <><QrCode size={15} /> {isSelected ? "Regenerate QR" : "Activate Plan"}</>}
                         </button>

@@ -1586,10 +1586,8 @@ export default function AdminPage() {
                 <label>Expiry Date (optional)<input type="date" value={offerForm.expires_at ? offerForm.expires_at.slice(0, 10) : ""} onChange={e => setOfferForm(v => ({ ...v, expires_at: e.target.value ? new Date(e.target.value + "T23:59:59Z").toISOString() : "" }))} /></label>
                 <label>Button Text<input value={offerForm.cta_label} onChange={e => setOfferForm(v => ({ ...v, cta_label: e.target.value }))} placeholder="View Plans" maxLength={32} /></label>
                 <label>Button Opens
-                  <select value={offerForm.cta_target} onChange={e => setOfferForm(v => ({ ...v, cta_target: e.target.value }))}>
-                    <option value="Store">Plans & Activation Page (Store)</option>
-                    <option value="All Tools">All Tools</option>
-                    <option value="Home">Home</option>
+                  <select value="Store" onChange={() => setOfferForm(v => ({ ...v, cta_target: "Store" }))} disabled>
+                    <option value="Store">Store (Plans & Instant QR Checkout)</option>
                   </select>
                 </label>
                 <label>Linked Plan (optional — direct checkout)
