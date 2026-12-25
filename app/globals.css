@@ -348,3 +348,9 @@ textarea.field{font-family:inherit;resize:vertical}
   .offer-popup-card{bottom:calc(82px + env(safe-area-inset-bottom));right:12px;left:12px;width:auto}
   .offer-home-banner{padding:15px 16px}
 }
+
+.store-offers-wrap{display:grid;gap:10px}
+.store-offers-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.store-offer-card{margin-top:0;align-items:flex-start;flex-direction:column}
+.store-offer-card .primary-btn{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.plan-card.featured{border-color:#f59e0b;box-shadow:0 12px 28px rgba(245,158,11,.14)}

@@ -26,6 +26,7 @@ export async function POST(request: Request) {
     const discount_text = String(body.discount_text || "").trim().slice(0, 40);
     const cta_label = String(body.cta_label || "Claim Offer").trim().slice(0, 32) || "Claim Offer";
     const cta_target = body.cta_target === "All Tools" || body.cta_target === "Home" ? String(body.cta_target) : "Store";
+    const plan_id = String(body.plan_id || "").trim().slice(0, 120);
     const active = body.active !== false;
     const sendNotification = body.send_notification !== false;
     const expiresRaw = String(body.expires_at || "").trim();
@@ -42,6 +43,11 @@ export async function POST(request: Request) {
     if (!description) return NextResponse.json({ error: "Offer description is required." }, { status: 400 });
 
     const db = adminDb();
+    let plan_name = "";
+    if (plan_id) {
+      const planSnap = await db.collection("premium_plans").doc(plan_id).get();
+      if (planSnap.exists) plan_name = String(planSnap.data()?.name || "");
+    }
     const now = new Date().toISOString();
     const id = String(body.id || "").trim() || db.collection("offers").doc().id;
     const ref = db.collection("offers").doc(id);
@@ -55,6 +61,8 @@ export async function POST(request: Request) {
       discount_text,
       cta_label,
       cta_target,
+      plan_id: plan_id || null,
+      plan_name: plan_name || null,
       active,
       expires_at,
       updated_at: now,

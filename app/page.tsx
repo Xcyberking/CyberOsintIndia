@@ -49,6 +49,8 @@ type OfferItem = {
   discount_text: string;
   cta_label: string;
   cta_target: string;
+  plan_id?: string | null;
+  plan_name?: string | null;
   expires_at: string | null;
   created_at: string;
 };
@@ -1148,6 +1150,26 @@ export default function HomePage() {
     { label: "Settings", icon: Settings }
   ];
 
+  const openOfferAction = (offer: OfferItem) => {
+    if (offer.cta_target === "All Tools" || offer.cta_target === "Home") {
+      navTo(offer.cta_target);
+      return;
+    }
+    setPage("Store");
+    void loadStoreData();
+    if (offer.plan_id) {
+      window.setTimeout(() => {
+        const el = document.getElementById("plan-card-" + offer.plan_id);
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+        void startPlanCheckout(offer.plan_id!);
+      }, 150);
+    } else {
+      window.setTimeout(() => {
+        document.getElementById("plans-grid-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 120);
+    }
+  };
+
   const navTo = (label: string) => {
     setPage(label);
     if (label !== "Store") {
@@ -1369,7 +1391,7 @@ export default function HomePage() {
                     <p>{offers[0].description}{offers[0].expires_at ? ` · Ends ${new Date(offers[0].expires_at).toLocaleDateString()}` : ""}</p>
                   </div>
                 </div>
-                <button type="button" className="primary-btn" onClick={() => navTo(offers[0].cta_target || "Store")}>
+                <button type="button" className="primary-btn" onClick={() => openOfferAction(offers[0])}>
                   {offers[0].cta_label || "Claim Offer"} <ArrowRight size={15} />
                 </button>
               </section>
@@ -1805,8 +1827,35 @@ export default function HomePage() {
             {storeShortfall !== null && storeShortfall > 0 && (
               <div className="deposit-alert" role="status">
                 <strong><AlertCircle size={16} /> More balance needed (₹{storeShortfall.toFixed(2)} shortfall)</strong>
-                <p>Activate a plan below to get instant wallet bonus credits, or redeem a promo code.</p>
+                <p>Activate a plan below to get instant access to premium tools.</p>
               </div>
+            )}
+
+            {offers.length > 0 && (
+              <section className="store-offers-wrap" aria-label="Live Offers">
+                <div className="section-head" style={{ marginTop: 0, marginBottom: 10 }}>
+                  <h3><Gift size={18} style={{ verticalAlign: "middle", marginRight: 7, color: "#0b63f6" }} />Live Offers</h3>
+                  <span className="status-pill ok">{offers.length} Active</span>
+                </div>
+                <div className="store-offers-grid">
+                  {offers.map(offer => (
+                    <article className="offer-home-banner store-offer-card" key={offer.id}>
+                      <div className="offer-home-left">
+                        <span className="offer-badge-chip"><Gift size={12} /> {offer.badge || "OFFER"}</span>
+                        {offer.discount_text && <span className="offer-discount-chip">{offer.discount_text}</span>}
+                        {offer.plan_name && <span className="plan-duration">{offer.plan_name}</span>}
+                        <div style={{ width: "100%" }}>
+                          <strong>{offer.title}</strong>
+                          <p>{offer.description}{offer.expires_at ? ` · Valid till ${new Date(offer.expires_at).toLocaleDateString()}` : ""}</p>
+                        </div>
+                      </div>
+                      <button type="button" className="primary-btn" onClick={() => openOfferAction(offer)}>
+                        {offer.plan_id ? `Buy ${offer.plan_name || "Plan"}` : (offer.cta_label || "View Plans")} <ArrowRight size={15} />
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              </section>
             )}
 
             {verifySuccess && (
@@ -1940,7 +1989,7 @@ export default function HomePage() {
               </section>
             )}
 
-            <section className="content-panel" style={{ maxWidth: "none" }}>
+            <section className="content-panel" id="plans-grid-section" style={{ maxWidth: "none" }}>
               <div className="section-head" style={{ marginTop: 0 }}>
                 <h3><Crown size={18} style={{ verticalAlign: "middle", marginRight: 7 }} />Choose a Plan to Activate</h3>
                 <button type="button" className="secondary-btn" onClick={() => void loadStoreData()} style={{ padding: "8px 12px", fontSize: 12 }}>
@@ -1956,7 +2005,7 @@ export default function HomePage() {
                     const isBusy = qrBusyPlanId === plan.id;
                     const tier = inferTierFromPlanName(plan.name, plan.tier);
                     return (
-                      <article className={"plan-card " + (isSelected ? "selected" : "") + (plan.is_featured ? " featured" : "")} key={plan.id}>
+                      <article id={"plan-card-" + plan.id} className={"plan-card " + (isSelected ? "selected" : "") + (plan.is_featured ? " featured" : "")} key={plan.id}>
                         <div className="plan-card-head">
                           <span className={"tier-badge " + tier}>{TIER_LABEL[tier]}</span>
                           <span className="plan-duration">{plan.duration_days} Days</span>
@@ -2315,7 +2364,7 @@ export default function HomePage() {
           {popupOffer.discount_text && <span className="offer-discount-chip">{popupOffer.discount_text}</span>}
           <p>{popupOffer.description}</p>
           <div className="offer-popup-actions">
-            <button type="button" className="primary-btn" style={{ flex: 1, padding: "9px 14px", fontSize: 12 }} onClick={() => { dismissPopupOffer(); navTo(popupOffer.cta_target || "Store"); }}>
+            <button type="button" className="primary-btn" style={{ flex: 1, padding: "9px 14px", fontSize: 12 }} onClick={() => { dismissPopupOffer(); openOfferAction(popupOffer); }}>
               {popupOffer.cta_label || "Claim Offer"}
             </button>
             <button type="button" className="secondary-btn" style={{ padding: "9px 12px", fontSize: 12 }} onClick={dismissPopupOffer}>Later</button>

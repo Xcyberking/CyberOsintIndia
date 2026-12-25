@@ -43,6 +43,8 @@ export async function GET() {
           discount_text: String(d.discount_text || ""),
           cta_label: String(d.cta_label || "View Plans"),
           cta_target: String(d.cta_target || "Store"),
+          plan_id: d.plan_id ? String(d.plan_id) : null,
+          plan_name: d.plan_name ? String(d.plan_name) : null,
           expires_at: d.expires_at ? String(d.expires_at) : null,
           created_at: String(d.created_at || "")
         };

@@ -141,8 +141,9 @@ export default function AdminPage() {
     description: "",
     badge: "LIMITED OFFER",
     discount_text: "",
-    cta_label: "View Plans",
+    cta_label: "Buy Plan",
     cta_target: "Store",
+    plan_id: "",
     expires_at: "",
     active: true,
     send_notification: true
@@ -617,7 +618,7 @@ export default function AdminPage() {
         (offerForm.send_notification && offerForm.active ? "Offer published & notification sent to all users!" : "Offer saved successfully."),
         "success"
       );
-      setOfferForm({ id: "", title: "", description: "", badge: "LIMITED OFFER", discount_text: "", cta_label: "View Plans", cta_target: "Store", expires_at: "", active: true, send_notification: true });
+      setOfferForm({ id: "", title: "", description: "", badge: "LIMITED OFFER", discount_text: "", cta_label: "Buy Plan", cta_target: "Store", plan_id: "", expires_at: "", active: true, send_notification: true });
       await loadOffers();
       await loadDashboardMetrics();
     } catch (error) {
@@ -1586,9 +1587,17 @@ export default function AdminPage() {
                 <label>Button Text<input value={offerForm.cta_label} onChange={e => setOfferForm(v => ({ ...v, cta_label: e.target.value }))} placeholder="View Plans" maxLength={32} /></label>
                 <label>Button Opens
                   <select value={offerForm.cta_target} onChange={e => setOfferForm(v => ({ ...v, cta_target: e.target.value }))}>
-                    <option value="Store">Plans & Activation Page</option>
+                    <option value="Store">Plans & Activation Page (Store)</option>
                     <option value="All Tools">All Tools</option>
                     <option value="Home">Home</option>
+                  </select>
+                </label>
+                <label>Linked Plan (optional — direct checkout)
+                  <select value={offerForm.plan_id} onChange={e => setOfferForm(v => ({ ...v, plan_id: e.target.value }))}>
+                    <option value="">All Plans (scroll to plans grid)</option>
+                    {adminPlans.map(p => (
+                      <option key={p.id} value={p.id}>{p.name} (₹{p.price_inr} · {p.duration_days}d)</option>
+                    ))}
                   </select>
                 </label>
                 <textarea value={offerForm.description} onChange={e => setOfferForm(v => ({ ...v, description: e.target.value }))} placeholder="Describe the offer clearly for all users…" maxLength={600} />
@@ -1601,7 +1610,7 @@ export default function AdminPage() {
                   )}
                 </div>
                 <div className="admin-btn-row">
-                  {offerForm.id && <button type="button" className="admin-small" onClick={() => setOfferForm({ id: "", title: "", description: "", badge: "LIMITED OFFER", discount_text: "", cta_label: "View Plans", cta_target: "Store", expires_at: "", active: true, send_notification: true })}>Cancel</button>}
+                  {offerForm.id && <button type="button" className="admin-small" onClick={() => setOfferForm({ id: "", title: "", description: "", badge: "LIMITED OFFER", discount_text: "", cta_label: "Buy Plan", cta_target: "Store", plan_id: "", expires_at: "", active: true, send_notification: true })}>Cancel</button>}
                   <button type="button" className="admin-primary" disabled={offerSaving} onClick={() => void saveOffer()}>
                     <Send size={14} /> {offerSaving ? "Publishing…" : offerForm.id ? "Update Offer" : "Publish & Notify All"}
                   </button>
@@ -1616,7 +1625,7 @@ export default function AdminPage() {
                     <div className="admin-record-main">
                       <strong>{valueText(o.title)} {Boolean(o.discount_text) && <span className="tier-pill premium">{valueText(o.discount_text)}</span>}</strong>
                       <small>{valueText(o.description)}</small>
-                      <small>Badge: {valueText(o.badge)} · {o.expires_at ? "Expires " + dateText(o.expires_at) : "No expiry"}</small>
+                      <small>Badge: {valueText(o.badge)}{Boolean(o.plan_name) ? ` · Linked Plan: ${valueText(o.plan_name)}` : ""} · {o.expires_at ? "Expires " + dateText(o.expires_at) : "No expiry"}</small>
                     </div>
                     <label className="admin-switch">
                       <input type="checkbox" checked={o.active !== false} onChange={e => void toggleOffer(String(o.id), e.target.checked)} />
@@ -1629,8 +1638,9 @@ export default function AdminPage() {
                       description: rawStr(o.description),
                       badge: rawStr(o.badge, "LIMITED OFFER"),
                       discount_text: rawStr(o.discount_text),
-                      cta_label: rawStr(o.cta_label, "View Plans"),
+                      cta_label: rawStr(o.cta_label, "Buy Plan"),
                       cta_target: rawStr(o.cta_target, "Store"),
+                      plan_id: rawStr(o.plan_id),
                       expires_at: rawStr(o.expires_at),
                       active: o.active !== false,
                       send_notification: false
