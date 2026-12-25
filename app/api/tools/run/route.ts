@@ -60,7 +60,7 @@ export async function POST(request: Request) {
     const config = tool.config && typeof tool.config === "object" ? (tool.config as Record<string, unknown>) : {};
     const requiredTier = getToolRequiredTier({ config, price_inr: tool.price_inr });
 
-    if (!canUserAccessToolTier(profile.role, profile.plan_name, profile.plan_expires_at, requiredTier)) {
+    if (!canUserAccessToolTier(profile.role, profile.plan_name, profile.plan_expires_at, requiredTier, profile.plan_tier)) {
       return NextResponse.json({
         error: `This tool requires a ${TIER_LABEL[requiredTier]} plan. Activate a ${TIER_LABEL[requiredTier]} plan to unlock it.`,
         required_tier: requiredTier

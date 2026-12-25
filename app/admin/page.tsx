@@ -139,9 +139,13 @@ export default function AdminPage() {
     id: "",
     title: "",
     description: "",
-    badge: "LIMITED OFFER",
+    badge: "ONE-TIME OFFER",
     discount_text: "",
-    cta_label: "Buy Plan",
+    price_inr: "",
+    original_price_inr: "",
+    duration_days: "30",
+    tier: "pro",
+    cta_label: "Claim Offer",
     cta_target: "Store",
     plan_id: "",
     expires_at: "",
@@ -618,7 +622,12 @@ export default function AdminPage() {
         (offerForm.send_notification && offerForm.active ? "Offer published & notification sent to all users!" : "Offer saved successfully."),
         "success"
       );
-      setOfferForm({ id: "", title: "", description: "", badge: "LIMITED OFFER", discount_text: "", cta_label: "Buy Plan", cta_target: "Store", plan_id: "", expires_at: "", active: true, send_notification: true });
+      setOfferForm({
+        id: "", title: "", description: "", badge: "ONE-TIME OFFER", discount_text: "",
+        price_inr: "", original_price_inr: "", duration_days: "30", tier: "pro",
+        cta_label: "Claim Offer", cta_target: "Store", plan_id: "", expires_at: "",
+        active: true, send_notification: true
+      });
       await loadOffers();
       await loadDashboardMetrics();
     } catch (error) {
@@ -1580,25 +1589,21 @@ export default function AdminPage() {
             <div className="admin-add-form">
               <h4>{offerForm.id ? <><Pencil size={15} /> Edit Offer</> : <><Plus size={15} /> Create New Offer</>}</h4>
               <div className="admin-form-grid">
-                <label>Offer Title<input value={offerForm.title} onChange={e => setOfferForm(v => ({ ...v, title: e.target.value }))} placeholder="e.g. New Year Special 40% Off!" maxLength={120} /></label>
-                <label>Discount Badge Text<input value={offerForm.discount_text} onChange={e => setOfferForm(v => ({ ...v, discount_text: e.target.value }))} placeholder="e.g. 40% OFF or ₹99 ONLY" maxLength={40} /></label>
-                <label>Badge Label<input value={offerForm.badge} onChange={e => setOfferForm(v => ({ ...v, badge: e.target.value }))} placeholder="LIMITED OFFER" maxLength={28} /></label>
+                <label>Offer Plan Title<input value={offerForm.title} onChange={e => setOfferForm(v => ({ ...v, title: e.target.value }))} placeholder="e.g. New Year Special Offer" maxLength={120} /></label>
+                <label>Offer Price (INR ₹ — exact QR amount)<input type="number" min="1" step="0.01" value={offerForm.price_inr} onChange={e => setOfferForm(v => ({ ...v, price_inr: e.target.value }))} placeholder="e.g. 49" /></label>
+                <label>Original Price (INR ₹, optional struck-through)<input type="number" min="0" step="0.01" value={offerForm.original_price_inr} onChange={e => setOfferForm(v => ({ ...v, original_price_inr: e.target.value }))} placeholder="e.g. 199" /></label>
+                <label>Validity (Days)<input type="number" min="1" max="3650" step="1" value={offerForm.duration_days} onChange={e => setOfferForm(v => ({ ...v, duration_days: e.target.value }))} placeholder="30" /></label>
+                <label>Unlocks Tool Tier
+                  <select value={offerForm.tier} onChange={e => setOfferForm(v => ({ ...v, tier: e.target.value }))}>
+                    <option value="paid">Paid (Free + Paid tools)</option>
+                    <option value="pro">Pro (Free + Paid + Pro tools)</option>
+                    <option value="premium">Premium (ALL tools unlocked)</option>
+                  </select>
+                </label>
+                <label>Discount Badge Text<input value={offerForm.discount_text} onChange={e => setOfferForm(v => ({ ...v, discount_text: e.target.value }))} placeholder="e.g. 75% OFF" maxLength={40} /></label>
+                <label>Badge Label<input value={offerForm.badge} onChange={e => setOfferForm(v => ({ ...v, badge: e.target.value }))} placeholder="ONE-TIME OFFER" maxLength={28} /></label>
                 <label>Expiry Date (optional)<input type="date" value={offerForm.expires_at ? offerForm.expires_at.slice(0, 10) : ""} onChange={e => setOfferForm(v => ({ ...v, expires_at: e.target.value ? new Date(e.target.value + "T23:59:59Z").toISOString() : "" }))} /></label>
-                <label>Button Text<input value={offerForm.cta_label} onChange={e => setOfferForm(v => ({ ...v, cta_label: e.target.value }))} placeholder="View Plans" maxLength={32} /></label>
-                <label>Button Opens
-                  <select value="Store" onChange={() => setOfferForm(v => ({ ...v, cta_target: "Store" }))} disabled>
-                    <option value="Store">Store (Plans & Instant QR Checkout)</option>
-                  </select>
-                </label>
-                <label>Linked Plan (optional — direct checkout)
-                  <select value={offerForm.plan_id} onChange={e => setOfferForm(v => ({ ...v, plan_id: e.target.value }))}>
-                    <option value="">All Plans (scroll to plans grid)</option>
-                    {adminPlans.map(p => (
-                      <option key={p.id} value={p.id}>{p.name} (₹{p.price_inr} · {p.duration_days}d)</option>
-                    ))}
-                  </select>
-                </label>
-                <textarea value={offerForm.description} onChange={e => setOfferForm(v => ({ ...v, description: e.target.value }))} placeholder="Describe the offer clearly for all users…" maxLength={600} />
+                <textarea value={offerForm.description} onChange={e => setOfferForm(v => ({ ...v, description: e.target.value }))} placeholder="Describe what this one-time offer plan unlocks…" maxLength={600} />
               </div>
               <div className="admin-form-foot">
                 <div className="admin-btn-row">
@@ -1608,7 +1613,7 @@ export default function AdminPage() {
                   )}
                 </div>
                 <div className="admin-btn-row">
-                  {offerForm.id && <button type="button" className="admin-small" onClick={() => setOfferForm({ id: "", title: "", description: "", badge: "LIMITED OFFER", discount_text: "", cta_label: "Buy Plan", cta_target: "Store", plan_id: "", expires_at: "", active: true, send_notification: true })}>Cancel</button>}
+                  {offerForm.id && <button type="button" className="admin-small" onClick={() => setOfferForm({ id: "", title: "", description: "", badge: "ONE-TIME OFFER", discount_text: "", price_inr: "", original_price_inr: "", duration_days: "30", tier: "pro", cta_label: "Claim Offer", cta_target: "Store", plan_id: "", expires_at: "", active: true, send_notification: true })}>Cancel</button>}
                   <button type="button" className="admin-primary" disabled={offerSaving} onClick={() => void saveOffer()}>
                     <Send size={14} /> {offerSaving ? "Publishing…" : offerForm.id ? "Update Offer" : "Publish & Notify All"}
                   </button>
@@ -1621,9 +1626,9 @@ export default function AdminPage() {
                   <div className="admin-record" key={String(o.id)}>
                     <div className="admin-record-icon"><Gift size={18} /></div>
                     <div className="admin-record-main">
-                      <strong>{valueText(o.title)} {Boolean(o.discount_text) && <span className="tier-pill premium">{valueText(o.discount_text)}</span>}</strong>
+                      <strong>{valueText(o.title)} · {rupees(o.price_inr)} <span className={"tier-pill " + String(o.tier || "pro")}>{String(o.tier || "pro").toUpperCase()}</span> {Boolean(o.discount_text) && <span className="tier-pill premium">{valueText(o.discount_text)}</span>}</strong>
                       <small>{valueText(o.description)}</small>
-                      <small>Badge: {valueText(o.badge)}{Boolean(o.plan_name) ? ` · Linked Plan: ${valueText(o.plan_name)}` : ""} · {o.expires_at ? "Expires " + dateText(o.expires_at) : "No expiry"}</small>
+                      <small>One-time per user · {valueText(o.duration_days || 30)} days{Boolean(o.original_price_inr) ? ` · MRP ${rupees(o.original_price_inr)}` : ""} · {o.expires_at ? "Expires " + dateText(o.expires_at) : "No expiry"}</small>
                     </div>
                     <label className="admin-switch">
                       <input type="checkbox" checked={o.active !== false} onChange={e => void toggleOffer(String(o.id), e.target.checked)} />
@@ -1634,10 +1639,14 @@ export default function AdminPage() {
                       id: String(o.id),
                       title: rawStr(o.title),
                       description: rawStr(o.description),
-                      badge: rawStr(o.badge, "LIMITED OFFER"),
+                      badge: rawStr(o.badge, "ONE-TIME OFFER"),
                       discount_text: rawStr(o.discount_text),
-                      cta_label: rawStr(o.cta_label, "Buy Plan"),
-                      cta_target: rawStr(o.cta_target, "Store"),
+                      price_inr: rawStr(o.price_inr),
+                      original_price_inr: rawStr(o.original_price_inr),
+                      duration_days: rawStr(o.duration_days, "30"),
+                      tier: rawStr(o.tier, "pro"),
+                      cta_label: rawStr(o.cta_label, "Claim Offer"),
+                      cta_target: "Store",
                       plan_id: rawStr(o.plan_id),
                       expires_at: rawStr(o.expires_at),
                       active: o.active !== false,

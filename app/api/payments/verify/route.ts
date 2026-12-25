@@ -8,6 +8,7 @@ import {
   normalizePaymentRef,
   verifyWithFamPayApi
 } from "@/lib/payments/gateway";
+import { inferTierFromPlanName } from "@/lib/plans";
 
 export const runtime = "nodejs";
 
@@ -49,7 +50,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, status: "failed", error: "QR code expired! Please generate a new QR code to complete payment." }, { status: 410 });
     }
 
-    // Fast anti-replay pre-check before hitting the upstream gateway.
+    const offerId = order.offer_id ? String(order.offer_id) : "";
+    const usedOfferRef = offerId ? db.collection("used_offers").doc(`${decoded.uid}_${offerId}`) : null;
+    if (usedOfferRef) {
+      const usedOfferSnap = await usedOfferRef.get();
+      if (usedOfferSnap.exists) {
+        return NextResponse.json({ ok: false, status: "already_used", error: "Already Used! You have already claimed this one-time offer." }, { status: 409 });
+      }
+    }
+
     const submittedHash = hashPaymentRef(reference);
     const existingPreCheck = await db.collection("used_payment_refs").doc(submittedHash).get();
     if (existingPreCheck.exists) {
@@ -68,7 +77,6 @@ export async function POST(request: Request) {
 
     const { match } = verifyResult;
 
-    // Check canonical UTR / txn_id against anti-replay store before checking amount/activation.
     const uniqueRefs = Array.from(
       new Set([reference, match.utr, match.txn_id].map(v => v.trim().toUpperCase()).filter(Boolean))
     );
@@ -84,12 +92,11 @@ export async function POST(request: Request) {
 
     const expectedAmount = r2(Number(order.amount_inr || 0));
     const paidAmount = r2(match.money);
-
     if (Math.abs(paidAmount - expectedAmount) > 0.01) {
       return NextResponse.json({
         ok: false,
         status: "failed",
-        error: `Amount mismatch! Paid ₹${paidAmount.toFixed(2)}, but this plan requires ₹${expectedAmount.toFixed(2)}.`
+        error: `Amount mismatch! Paid ₹${paidAmount.toFixed(2)}, but required amount is ₹${expectedAmount.toFixed(2)}.`
       }, { status: 422 });
     }
 
@@ -98,17 +105,25 @@ export async function POST(request: Request) {
 
     let activationSummary: {
       plan_name: string;
+      plan_tier: string;
       plan_expires_at: string;
       wallet_balance: number;
       bonus_added: number;
+      offer_id: string | null;
     } | null = null;
 
     await db.runTransaction(async tx => {
-      const [freshOrderSnap, profileSnap, ...usedSnaps] = await Promise.all([
+      const reads = [
         tx.get(orderRef),
         tx.get(profileRef),
+        ...(usedOfferRef ? [tx.get(usedOfferRef)] : []),
         ...refEntries.map(entry => tx.get(entry.ref))
-      ]);
+      ];
+      const snaps = await Promise.all(reads);
+      const freshOrderSnap = snaps[0];
+      const profileSnap = snaps[1];
+      const usedOfferSnap = usedOfferRef ? snaps[2] : null;
+      const usedSnaps = snaps.slice(usedOfferRef ? 3 : 2);
 
       if (!freshOrderSnap.exists) throw new Error("Payment session not found.");
       const freshOrder = freshOrderSnap.data()!;
@@ -120,6 +135,9 @@ export async function POST(request: Request) {
       if (!profileSnap.exists || profileSnap.data()?.status !== "active") {
         throw new Error("Your account is not active.");
       }
+      if (usedOfferSnap && usedOfferSnap.exists) {
+        throw new Error("Already Used! You have already claimed this one-time offer.");
+      }
       if (usedSnaps.some(snap => snap.exists)) {
         throw new Error("Already Used! This UTR / Transaction ID has already been used once.");
       }
@@ -129,6 +147,7 @@ export async function POST(request: Request) {
       const durationDays = Math.max(1, Math.round(Number(freshOrder.duration_days || 30)));
       const bonus = r2(Math.max(0, Number(freshOrder.credits || 0)));
       const planName = String(freshOrder.plan_name || "Plan");
+      const planTier = inferTierFromPlanName(planName, freshOrder.plan_tier);
 
       const currentExpiryMs = profileData.plan_expires_at ? new Date(String(profileData.plan_expires_at)).getTime() : 0;
       const baseMs = profileData.plan_name === planName && currentExpiryMs > Date.now() ? currentExpiryMs : Date.now();
@@ -140,14 +159,27 @@ export async function POST(request: Request) {
           ref_value: entry.value,
           user_id: decoded.uid,
           order_id: orderId,
-          plan_id: freshOrder.plan_id,
+          plan_id: freshOrder.plan_id || null,
+          offer_id: offerId || null,
           amount_inr: paidAmount,
           created_at: nowIso
         });
       }
 
+      if (usedOfferRef) {
+        tx.create(usedOfferRef, {
+          user_id: decoded.uid,
+          offer_id: offerId,
+          order_id: orderId,
+          plan_name: planName,
+          amount_inr: paidAmount,
+          claimed_at: nowIso
+        });
+      }
+
       tx.update(profileRef, {
         plan_name: planName,
+        plan_tier: planTier,
         plan_expires_at: newExpiryIso,
         wallet_balance: nextWallet,
         updated_at: nowIso
@@ -182,15 +214,16 @@ export async function POST(request: Request) {
       tx.set(paymentRecordRef, {
         id: orderId,
         user_id: decoded.uid,
-        plan_id: freshOrder.plan_id,
+        plan_id: freshOrder.plan_id || null,
+        offer_id: offerId || null,
         provider: "fampay_auto",
         provider_reference: match.utr || reference,
         txn_id: match.txn_id || null,
         payer_name: match.name || null,
         amount_inr: paidAmount,
         status: "approved",
-        payment_type: "plan",
-        user_note: `Plan: ${planName} (${durationDays} days)`,
+        payment_type: offerId ? "offer" : "plan",
+        user_note: `${offerId ? "Offer" : "Plan"}: ${planName} (${durationDays} days)`,
         admin_note: "Auto-verified via FamPay API (?id=)",
         created_at: nowIso,
         reviewed_at: nowIso
@@ -198,9 +231,11 @@ export async function POST(request: Request) {
 
       activationSummary = {
         plan_name: planName,
+        plan_tier: planTier,
         plan_expires_at: newExpiryIso,
         wallet_balance: nextWallet,
-        bonus_added: bonus
+        bonus_added: bonus,
+        offer_id: offerId || null
       };
     });
 
@@ -215,7 +250,7 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Payment verification failed.";
-    const isAlready = /already used|already been used|already been processed/i.test(message);
+    const isAlready = /already used|already been used|already been processed|already claimed/i.test(message);
     const status = isAlready ? 409
       : /expired/i.test(message) ? 410
       : /Verify your email|Sign in|not active/i.test(message) ? 403

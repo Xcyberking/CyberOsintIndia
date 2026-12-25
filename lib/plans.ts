@@ -48,10 +48,15 @@ export function isPlanCurrentlyActive(planName: unknown, planExpiresAt: unknown)
   return ms > Date.now();
 }
 
-export function getUserEffectiveTier(planName: unknown, planExpiresAt: unknown, role?: unknown): ToolTier {
+export function getUserEffectiveTier(
+  planName: unknown,
+  planExpiresAt: unknown,
+  role?: unknown,
+  explicitPlanTier?: unknown
+): ToolTier {
   if (String(role || "").toLowerCase() === "admin") return "premium";
   if (!isPlanCurrentlyActive(planName, planExpiresAt)) return "free";
-  return inferTierFromPlanName(planName);
+  return inferTierFromPlanName(planName, explicitPlanTier);
 }
 
 export function getToolRequiredTier(tool: { config?: Record<string, unknown> | null; price_inr?: unknown } | null | undefined): ToolTier {
@@ -64,10 +69,11 @@ export function canUserAccessToolTier(
   userRole: unknown,
   planName: unknown,
   planExpiresAt: unknown,
-  requiredTier: ToolTier
+  requiredTier: ToolTier,
+  explicitPlanTier?: unknown
 ): boolean {
   if (requiredTier === "free") return true;
   if (String(userRole || "").toLowerCase() === "admin") return true;
-  const userTier = getUserEffectiveTier(planName, planExpiresAt, userRole);
+  const userTier = getUserEffectiveTier(planName, planExpiresAt, userRole, explicitPlanTier);
   return TIER_LEVEL[userTier] >= TIER_LEVEL[requiredTier];
 }

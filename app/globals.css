@@ -354,3 +354,7 @@ textarea.field{font-family:inherit;resize:vertical}
 .store-offer-card{margin-top:0;align-items:flex-start;flex-direction:column}
 .store-offer-card .primary-btn{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .plan-card.featured{border-color:#f59e0b;box-shadow:0 12px 28px rgba(245,158,11,.14)}
+.offer-plan-card{border:2px solid #3b82f6;background:linear-gradient(160deg,#ffffff 0%,#eff6ff 100%);box-shadow:0 14px 34px rgba(11,99,246,.14)}
+.offer-plan-card.claimed{opacity:.78;border-color:#a7f3d0;background:linear-gradient(160deg,#ffffff 0%,#f0fdf4 100%)}
+.offer-price-row{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.offer-mrp{color:#94a3b8;font-size:15px;font-weight:600;text-decoration:line-through;font-variant-numeric:tabular-nums}

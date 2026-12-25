@@ -49,6 +49,11 @@ type OfferItem = {
   discount_text: string;
   cta_label: string;
   cta_target: string;
+  price_inr: number;
+  original_price_inr?: number | null;
+  duration_days: number;
+  tier?: ToolTier;
+  one_time?: boolean;
   plan_id?: string | null;
   plan_name?: string | null;
   expires_at: string | null;
@@ -56,8 +61,11 @@ type OfferItem = {
 };
 type ActivePaymentOrder = {
   id: string;
-  plan_id: string;
+  order_type?: "plan" | "offer";
+  plan_id: string | null;
+  offer_id?: string | null;
   plan_name: string;
+  plan_tier?: ToolTier;
   amount_inr: number;
   credits: number;
   duration_days: number;
@@ -192,7 +200,9 @@ export default function HomePage() {
   const [username, setUsername] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
   const [planName, setPlanName] = useState("Free");
+  const [planTier, setPlanTier] = useState<string>("");
   const [planExpires, setPlanExpires] = useState("");
+  const [claimedOfferIds, setClaimedOfferIds] = useState<string[]>([]);
   const [referralCode, setReferralCode] = useState("");
   const [referralCount, setReferralCount] = useState(0);
   const [referralCredits, setReferralCredits] = useState(0);
@@ -295,7 +305,7 @@ export default function HomePage() {
     if (!backend) return;
     const { data: profile } = await backend
       .from("profiles")
-      .select("status,display_name,bio,username,avatar_url,credits,wallet_balance,role,plan_name,plan_expires_at,referral_code")
+      .select("status,display_name,bio,username,avatar_url,credits,wallet_balance,role,plan_name,plan_tier,plan_expires_at,referral_code")
       .eq("id", user.id)
       .maybeSingle();
 
@@ -326,8 +336,18 @@ export default function HomePage() {
     setWalletBalance(Number(profile?.wallet_balance || 0));
     setRole(profile?.role || "user");
     setPlanName(profile?.plan_name || "Free");
+    setPlanTier(String(profile?.plan_tier || ""));
     setPlanExpires(profile?.plan_expires_at || "");
     setReferralCode(profile?.referral_code || "");
+    void (async () => {
+      try {
+        const token = await user.getIdToken?.();
+        if (!token) return;
+        const r = await fetch("/api/offers/claimed", { headers: { Authorization: "Bearer " + token }, cache: "no-store" });
+        const b = await r.json().catch(() => ({}));
+        if (r.ok && Array.isArray(b.claimed)) setClaimedOfferIds(b.claimed as string[]);
+      } catch {}
+    })();
 
     const { data } = await backend
       .from("search_history")
@@ -401,17 +421,30 @@ export default function HomePage() {
         setAvatarUrl("");
         setWalletBalance(0);
         setPlanName("Free");
+        setPlanTier("");
         setPlanExpires("");
+        setClaimedOfferIds([]);
         setRole("user");
         setHistory([]);
       } else {
         setUserEmail(session.user.email || "");
         let pendingPlan = "";
+        let pendingOffer = "";
         try {
           pendingPlan = sessionStorage.getItem("cx_pending_plan_id") || "";
+          pendingOffer = sessionStorage.getItem("cx_pending_offer_id") || "";
           if (pendingPlan) sessionStorage.removeItem("cx_pending_plan_id");
+          if (pendingOffer) sessionStorage.removeItem("cx_pending_offer_id");
         } catch {}
-        if (pendingPlan) {
+        if (pendingOffer) {
+          setPage("Store");
+          Promise.resolve().then(() => {
+            void hydrateUser(session.user);
+            void loadCatalog();
+            void loadStoreData();
+            window.setTimeout(() => { void startOfferCheckout(pendingOffer); }, 250);
+          });
+        } else if (pendingPlan) {
           setPage("Store");
           Promise.resolve().then(() => {
             void hydrateUser(session.user);
@@ -489,7 +522,7 @@ export default function HomePage() {
     setNeedDeposit(null);
     setLockedTier(null);
 
-    if (!canUserAccessToolTier(role, planName, planExpires, requiredTier)) {
+    if (!canUserAccessToolTier(role, planName, planExpires, requiredTier, planTier)) {
       setError("");
       setResult(null);
       setLockedTier(requiredTier);
@@ -941,6 +974,48 @@ export default function HomePage() {
     setPaymentsLoading(false);
   }
 
+  async function startOfferCheckout(offerId: string) {
+    if (!backend) { setQrError("Firebase is not configured."); return; }
+    const { data: { user } } = await backend.auth.getUser();
+    if (!user?.getIdToken) {
+      try { sessionStorage.setItem("cx_pending_offer_id", offerId); } catch {}
+      setAuthStatus("info");
+      setAuthMessage("Sign in or create an account to claim this one-time offer.");
+      setAuthMode("login");
+      setPage("Login");
+      return;
+    }
+    if (claimedOfferIds.includes(offerId)) {
+      setQrError("You have already claimed this one-time offer.");
+      return;
+    }
+    setQrBusyPlanId("offer:" + offerId);
+    setQrError("");
+    setVerifyError("");
+    setVerifyStatus("");
+    setVerifySuccess(null);
+    setUtrInput("");
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch("/api/payments/create-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ offerId })
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || !body.order) throw new Error(body.error || "Could not generate offer QR code.");
+      setActiveOrder(body.order as ActivePaymentOrder);
+      setRemainingSec(Math.max(0, Math.floor((Number(body.order.expires_at) - Date.now()) / 1000)));
+      window.setTimeout(() => {
+        document.getElementById("qr-checkout-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 80);
+    } catch (err) {
+      setQrError(err instanceof Error ? err.message : "Could not generate offer QR.");
+    } finally {
+      setQrBusyPlanId("");
+    }
+  }
+
   async function startPlanCheckout(planId: string) {
     if (!backend) { setQrError("Firebase is not configured."); return; }
     const { data: { user } } = await backend.auth.getUser();
@@ -1012,7 +1087,9 @@ export default function HomePage() {
         return;
       }
       setPlanName(String(body.plan_name || activeOrder.plan_name));
+      if (body.plan_tier) setPlanTier(String(body.plan_tier));
       setPlanExpires(String(body.plan_expires_at || ""));
+      if (body.offer_id) setClaimedOfferIds(prev => (prev.includes(String(body.offer_id)) ? prev : [...prev, String(body.offer_id)]));
       if (typeof body.wallet_balance === "number") setWalletBalance(body.wallet_balance);
       setVerifyStatus("");
       setVerifySuccess({
@@ -1169,25 +1246,12 @@ export default function HomePage() {
   ];
 
   const openOfferAction = (offer: OfferItem) => {
-    // Offers ALWAYS open Store and generate the linked/matching plan's UPI QR immediately.
     setPage("Store");
     setStoreShortfall(null);
     void loadStoreData();
-    const offerText = `${offer.plan_name || ""} ${offer.title || ""} ${offer.description || ""}`.toLowerCase();
-    const matchedPlan =
-      (offer.plan_id ? plans.find(p => p.id === offer.plan_id) : undefined) ||
-      plans.find(p => p.name && offerText.includes(p.name.toLowerCase())) ||
-      (plans.length === 1 ? plans[0] : undefined);
-    const targetPlanId = offer.plan_id || matchedPlan?.id || "";
-    if (targetPlanId) {
-      window.setTimeout(() => {
-        void startPlanCheckout(targetPlanId);
-      }, 120);
-    } else {
-      window.setTimeout(() => {
-        document.getElementById("plans-grid-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 120);
-    }
+    window.setTimeout(() => {
+      document.getElementById("offer-card-" + offer.id)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 120);
   };
 
   const navTo = (label: string) => {
@@ -1401,21 +1465,32 @@ export default function HomePage() {
               <div className="welcome-tag"><span className="status-dot" /> SYSTEM READY</div>
             </section>
 
-            {offers.length > 0 && (
-              <section className="offer-home-banner" role="region" aria-label="Special Offer">
-                <div className="offer-home-left">
-                  <span className="offer-badge-chip"><Gift size={13} /> {offers[0].badge || "OFFER"}</span>
-                  {offers[0].discount_text && <span className="offer-discount-chip">{offers[0].discount_text}</span>}
-                  <div>
-                    <strong>{offers[0].title}</strong>
-                    <p>{offers[0].description}{offers[0].expires_at ? ` · Ends ${new Date(offers[0].expires_at).toLocaleDateString()}` : ""}</p>
+            {offers.some(o => !claimedOfferIds.includes(o.id)) && (() => {
+              const homeOffer = offers.find(o => !claimedOfferIds.includes(o.id))!;
+              return (
+                <section className="offer-home-banner" role="region" aria-label="One-Time Offer">
+                  <div className="offer-home-left">
+                    <span className="offer-badge-chip"><Gift size={13} /> {homeOffer.badge || "ONE-TIME OFFER"}</span>
+                    {homeOffer.discount_text && <span className="offer-discount-chip">{homeOffer.discount_text}</span>}
+                    <div>
+                      <strong>
+                        {homeOffer.title}{" "}
+                        {homeOffer.price_inr > 0 && (
+                          <span style={{ color: "#0744b8" }}>
+                            — ₹{homeOffer.price_inr.toFixed(2)}
+                            {homeOffer.original_price_inr ? <s style={{ color: "#64748b", fontWeight: 500, fontSize: 13, marginLeft: 6 }}>₹{homeOffer.original_price_inr.toFixed(2)}</s> : null}
+                          </span>
+                        )}
+                      </strong>
+                      <p>{homeOffer.description} · {homeOffer.duration_days || 30} days · One-time claim only!</p>
+                    </div>
                   </div>
-                </div>
-                <button type="button" className="primary-btn" onClick={() => openOfferAction(offers[0])}>
-                  {offers[0].cta_label || "Claim Offer"} <ArrowRight size={15} />
-                </button>
-              </section>
-            )}
+                  <button type="button" className="primary-btn" onClick={() => openOfferAction(homeOffer)}>
+                    Claim Offer <ArrowRight size={15} />
+                  </button>
+                </section>
+              );
+            })()}
 
             <section className="stats stats-4">
               <div className="stat-card">
@@ -1457,7 +1532,7 @@ export default function HomePage() {
                 {visibleTools.slice(0, 6).map(item => {
                   const Icon = item.icon;
                   const tier = getToolRequiredTier(getDbTool(item.key));
-                  const unlocked = canUserAccessToolTier(role, planName, planExpires, tier);
+                  const unlocked = canUserAccessToolTier(role, planName, planExpires, tier, planTier);
                   return (
                     <button type="button" className="tool-card" key={item.key} onClick={() => goTool(item.key)}>
                       <div className="tool-card-top">
@@ -1547,7 +1622,7 @@ export default function HomePage() {
                 {filteredTools.map(item => {
                   const Icon = item.icon;
                   const tier = getToolRequiredTier(getDbTool(item.key));
-                  const unlocked = canUserAccessToolTier(role, planName, planExpires, tier);
+                  const unlocked = canUserAccessToolTier(role, planName, planExpires, tier, planTier);
                   return (
                     <button type="button" className="tool-card" key={item.key} onClick={() => goTool(item.key)}>
                       <div className="tool-card-top">
@@ -1590,7 +1665,7 @@ export default function HomePage() {
                 <span><Crown size={13} /> Admin mode — full access to all tiers</span>
               ) : (() => {
                 const reqTier = getToolRequiredTier(getDbTool(tool));
-                const ok = canUserAccessToolTier(role, planName, planExpires, reqTier);
+                const ok = canUserAccessToolTier(role, planName, planExpires, reqTier, planTier);
                 return (
                   <>
                     <span className={"tier-badge " + reqTier}>{TIER_LABEL[reqTier]} Tool</span>
@@ -1852,28 +1927,54 @@ export default function HomePage() {
             )}
 
             {offers.length > 0 && (
-              <section className="store-offers-wrap" aria-label="Live Offers">
-                <div className="section-head" style={{ marginTop: 0, marginBottom: 10 }}>
-                  <h3><Gift size={18} style={{ verticalAlign: "middle", marginRight: 7, color: "#0b63f6" }} />Live Offers</h3>
-                  <span className="status-pill ok">{offers.length} Active</span>
+              <section className="content-panel" id="offers-grid-section" style={{ maxWidth: "none" }}>
+                <div className="section-head" style={{ marginTop: 0 }}>
+                  <h3><Gift size={18} style={{ verticalAlign: "middle", marginRight: 7, color: "#0b63f6" }} />One-Time Special Offers</h3>
+                  <span className="status-pill ok">Use Once Only</span>
                 </div>
-                <div className="store-offers-grid">
-                  {offers.map(offer => (
-                    <article className="offer-home-banner store-offer-card" key={offer.id}>
-                      <div className="offer-home-left">
-                        <span className="offer-badge-chip"><Gift size={12} /> {offer.badge || "OFFER"}</span>
-                        {offer.discount_text && <span className="offer-discount-chip">{offer.discount_text}</span>}
-                        {offer.plan_name && <span className="plan-duration">{offer.plan_name}</span>}
-                        <div style={{ width: "100%" }}>
-                          <strong>{offer.title}</strong>
-                          <p>{offer.description}{offer.expires_at ? ` · Valid till ${new Date(offer.expires_at).toLocaleDateString()}` : ""}</p>
+                <div className="plans-grid">
+                  {offers.map(offer => {
+                    const claimed = claimedOfferIds.includes(offer.id);
+                    const isBusy = qrBusyPlanId === "offer:" + offer.id;
+                    const isSelected = activeOrder?.offer_id === offer.id;
+                    const tier = inferTierFromPlanName(offer.title, offer.tier || "pro");
+                    return (
+                      <article
+                        id={"offer-card-" + offer.id}
+                        className={"plan-card offer-plan-card " + (isSelected ? "selected" : "") + (claimed ? " claimed" : "")}
+                        key={offer.id}
+                      >
+                        <div className="plan-card-head">
+                          <span className={"tier-badge " + tier}>{TIER_LABEL[tier]}</span>
+                          <span className="offer-badge-chip" style={{ fontSize: 9, padding: "3px 8px" }}>ONE-TIME</span>
                         </div>
-                      </div>
-                      <button type="button" className="primary-btn" onClick={() => openOfferAction(offer)}>
-                        {offer.plan_id ? `Buy ${offer.plan_name || "Plan"}` : (offer.cta_label || "View Plans")} <ArrowRight size={15} />
-                      </button>
-                    </article>
-                  ))}
+                        {offer.discount_text && <span className="offer-discount-chip" style={{ alignSelf: "flex-start" }}>{offer.discount_text}</span>}
+                        <h4>{offer.title}</h4>
+                        <div className="offer-price-row">
+                          <div className="plan-price">₹{Number(offer.price_inr || 0).toFixed(2)}</div>
+                          {offer.original_price_inr ? <s className="offer-mrp">₹{Number(offer.original_price_inr).toFixed(2)}</s> : null}
+                        </div>
+                        <span className="plan-duration" style={{ alignSelf: "flex-start" }}>{offer.duration_days || 30} Days Validity</span>
+                        <p>{offer.description}</p>
+                        {offer.expires_at && <small className="notice" style={{ marginTop: 0, marginBottom: 8 }}>Valid till {new Date(offer.expires_at).toLocaleDateString()}</small>}
+                        <button
+                          type="button"
+                          className={claimed ? "secondary-btn" : "primary-btn"}
+                          style={{ width: "100%", marginTop: "auto" }}
+                          disabled={claimed || Boolean(qrBusyPlanId)}
+                          onClick={() => void startOfferCheckout(offer.id)}
+                        >
+                          {claimed ? (
+                            <><CheckCircle2 size={15} /> Already Claimed</>
+                          ) : isBusy ? (
+                            <><span className="btn-spinner" /> Generating QR…</>
+                          ) : (
+                            <><QrCode size={15} /> {isSelected ? "Regenerate QR" : "Buy Offer"}</>
+                          )}
+                        </button>
+                      </article>
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -1941,7 +2042,7 @@ export default function HomePage() {
                         <Smartphone size={15} /> Open in UPI App
                       </a>
                     ) : (
-                      <button type="button" className="primary-btn" onClick={() => void startPlanCheckout(activeOrder.plan_id)}>
+                      <button type="button" className="primary-btn" onClick={() => void (activeOrder.offer_id ? startOfferCheckout(activeOrder.offer_id) : activeOrder.plan_id ? startPlanCheckout(activeOrder.plan_id) : undefined)}>
                         <RefreshCw size={14} /> Generate New QR
                       </button>
                     )}
@@ -2380,7 +2481,7 @@ export default function HomePage() {
         )}
       </main>
 
-      {popupOffer && page === "Home" && (
+      {popupOffer && !claimedOfferIds.includes(popupOffer.id) && page === "Home" && (
         <div className="offer-popup-card" role="dialog" aria-label="New offer notification">
           <div className="offer-popup-top">
             <span className="offer-badge-chip"><Gift size={12} /> {popupOffer.badge || "NEW OFFER"}</span>
